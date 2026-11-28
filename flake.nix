@@ -41,6 +41,10 @@
             toolchain
             wasm-pack
             wgsl-analyzer
+
+            python3
+
+            just
           ];
 
           LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath (

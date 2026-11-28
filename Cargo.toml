@@ -18,13 +18,17 @@ wgpu = "30.0.2"
 winit = { version = "0.30.13", features = ["android-native-activity"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-console_error_panic_hook = "0.1.6"
-console_log = "1.0"
+console_error_panic_hook = "0.1.7"
+console_log = "1.1.0"
 wgpu = "30.0.2"
-wasm-bindgen = "0.2"
-wasm-bindgen-futures = "0.4.30"
-web-sys = { version = "0.3", features = [
+wasm-bindgen = "0.2.130"
+wasm-bindgen-futures = "0.4.80"
+web-sys = { version = "0.3.107", features = [
     "Document",
     "Window",
     "Element",
+    "HtmlCanvasElement",
 ]}
+
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = false # turn on for speed and size optimizations

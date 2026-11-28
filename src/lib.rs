@@ -1,5 +1,3 @@
-// RUST_LOG=wgpu_hal=debug cargo run
-
 use std::sync::Arc;
 
 use thiserror::Error;
