@@ -12,6 +12,10 @@ use winit::{
 
 use encase::{ShaderType, UniformBuffer};
 
+use web_time::Instant;
+
+use rand::random_range;
+
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::*;
 #[cfg(target_arch = "wasm32")]
@@ -139,7 +143,7 @@ async fn compute_example(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<(
     return Ok(());
 }
 
-#[derive(ShaderType)]
+#[derive(ShaderType, Clone)]
 struct UniformData {
     color: glam::Vec4,
     scale: glam::Vec2,
@@ -158,6 +162,8 @@ pub struct State {
     render_pipeline: wgpu::RenderPipeline,
 
     object_infos: [(UniformData, wgpu::Buffer, wgpu::BindGroup); 100],
+
+    instant: Instant,
 }
 
 impl State {
@@ -250,13 +256,12 @@ impl State {
 
         let object_infos: [(UniformData, wgpu::Buffer, wgpu::BindGroup); 100] =
             std::array::from_fn(|i| {
-                use rand::random_range as r;
-                let r1 = || r(-1.0..1.0);
+                let r = || random_range(-1.0..1.0);
 
                 let uniform_data = UniformData {
-                    color: glam::vec4(r1(), r1(), r1(), 1.0),
-                    scale: glam::vec2(r(-0.5..0.5), r(-0.5..0.5)),
-                    offset: glam::vec2(r1(), r1()),
+                    color: glam::vec4(r(), r(), r(), 1.0),
+                    scale: glam::vec2(r(), r()),
+                    offset: glam::vec2(r(), r()),
                 };
 
                 let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -278,6 +283,8 @@ impl State {
                 (uniform_data, uniform_buffer, bind_group)
             });
 
+        let instant = Instant::now();
+
         compute_example(&device, &queue).await?;
 
         Ok(Self {
@@ -289,6 +296,7 @@ impl State {
             window,
             render_pipeline,
             object_infos,
+            instant,
         })
     }
 
@@ -375,12 +383,24 @@ impl State {
             render_pass.set_pipeline(&self.render_pipeline);
 
             for (uniform_data, uniform_buffer, bind_group) in &self.object_infos {
+                let t = self.instant.elapsed().as_secs_f32();
+
+                let mut data = uniform_data.clone();
+                data.scale *= glam::vec2((t + data.scale.x).sin(), (t + data.scale.y).cos());
+                data.offset *= glam::vec2((t + data.scale.x).tan(), (t + data.scale.y).tan());
+                data.color *= glam::vec4(
+                    (t + data.color.x).sin(),
+                    (t + data.color.y).cos(),
+                    (t + data.color.z).tan(),
+                    1.0,
+                );
+
                 let mut staging = UniformBuffer::new(Vec::<u8>::new());
-                staging.write(uniform_data)?;
+                staging.write(&data)?;
 
                 self.queue.write_buffer(uniform_buffer, 0, staging.as_ref());
 
-                render_pass.set_bind_group(0, bind_group, &[]);
+                render_pass.set_bind_group(0, &*bind_group, &[]);
                 render_pass.draw(0..3, 0..1);
             }
         }
