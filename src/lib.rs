@@ -125,14 +125,15 @@ async fn compute_example(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<(
 
     rx.recv_async().await??;
 
-    let result = result_buffer.get_mapped_range(..)?;
-
-    let result_data = bytemuck::cast_slice::<u8, f32>(&result).to_vec();
+    let result = {
+        // scope is to drop view after getting the data out of it
+        let view = result_buffer.get_mapped_range(..)?;
+        bytemuck::cast_slice::<u8, f32>(&view).to_vec()
+    };
 
     log::info!("input: {:?}", input);
-    log::info!("result: {:?}", result_data);
+    log::info!("result: {:?}", result);
 
-    drop(result);
     result_buffer.unmap();
 
     return Ok(());
@@ -495,7 +496,8 @@ impl ApplicationHandler<State> for App {
 pub fn run() -> Result<(), RendererError> {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        env_logger::init();
+        let env = env_logger::Env::default().filter_or("RUST_LOG", "info");
+        env_logger::init_from_env(env);
     }
 
     #[cfg(target_arch = "wasm32")]
