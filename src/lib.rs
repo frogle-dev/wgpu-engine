@@ -10,6 +10,8 @@ use winit::{
     window::Window,
 };
 
+use encase::{ShaderType, UniformBuffer};
+
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::*;
 #[cfg(target_arch = "wasm32")]
@@ -41,8 +43,106 @@ pub enum RendererError {
     #[error("failed starting winit event loop")]
     EventLoop(#[from] winit::error::EventLoopError),
 
+    #[error("failed to write to encase staging buffer")]
+    Encase(#[from] encase::internal::Error),
+
     #[error("wgpu current surface texture lost")]
     LostDevice,
+}
+
+async fn compute_example(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<(), RendererError> {
+    let compute = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("Doubling compute shader"),
+        source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/comp.wgsl").into()),
+    });
+
+    let compute_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some("Doubling compute pipeline"),
+        layout: None,
+        module: &compute,
+        entry_point: None,
+        compilation_options: Default::default(),
+        cache: None,
+    });
+
+    let input = [1.0_f32, 3.0, 5.0];
+
+    let work_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("work buffer"),
+        mapped_at_creation: false,
+        size: std::mem::size_of_val(&input) as u64,
+        usage: wgpu::BufferUsages::STORAGE
+            | wgpu::BufferUsages::COPY_SRC
+            | wgpu::BufferUsages::COPY_DST,
+    });
+
+    let result_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("work result buffer"),
+        mapped_at_creation: false,
+        size: std::mem::size_of_val(&input) as u64,
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+    });
+
+    queue.write_buffer(&work_buffer, 0, bytemuck::cast_slice(&input));
+
+    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("work buffer bind group"),
+        layout: &compute_pipeline.get_bind_group_layout(0),
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: work_buffer.as_entire_binding(),
+        }],
+    });
+
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("doubling encoder"),
+    });
+
+    let (tx, rx) = flume::bounded(1);
+
+    encoder.map_buffer_on_submit(&result_buffer, wgpu::MapMode::Read, .., move |res| {
+        let _ = tx.send(res);
+    });
+
+    {
+        let mut compute_pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("doubling compute pass"),
+            timestamp_writes: None,
+        });
+
+        compute_pass.set_pipeline(&compute_pipeline);
+        compute_pass.set_bind_group(0, Some(&bind_group), &[]);
+        compute_pass.dispatch_workgroups(input.len() as u32, 1, 1);
+    }
+
+    encoder.copy_buffer_to_buffer(&work_buffer, 0, &result_buffer, 0, result_buffer.size());
+
+    queue.submit([encoder.finish()]);
+
+    // on native this will block the thread until the buffer mapping finishes and the callback runs
+    // on browser this is a no op since the thread cant be blocked
+    device.poll(wgpu::PollType::wait_indefinitely())?;
+
+    rx.recv_async().await??;
+
+    let result = result_buffer.get_mapped_range(..)?;
+
+    let result_data = bytemuck::cast_slice::<u8, f32>(&result).to_vec();
+
+    log::info!("input: {:?}", input);
+    log::info!("result: {:?}", result_data);
+
+    drop(result);
+    result_buffer.unmap();
+
+    return Ok(());
+}
+
+#[derive(ShaderType)]
+struct UniformData {
+    color: glam::Vec4,
+    scale: glam::Vec2,
+    offset: glam::Vec2,
 }
 
 pub struct State {
@@ -55,7 +155,9 @@ pub struct State {
     window: Arc<Window>,
 
     render_pipeline: wgpu::RenderPipeline,
-    compute_pipeline: wgpu::ComputePipeline,
+
+    uniform_buffer: wgpu::Buffer,
+    bind_group: wgpu::BindGroup,
 }
 
 impl State {
@@ -146,89 +248,24 @@ impl State {
             cache: None,
         });
 
-        let compute = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Doubling compute shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/comp.wgsl").into()),
-        });
-
-        let compute_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("Doubling compute pipeline"),
-            layout: None,
-            module: &compute,
-            entry_point: None,
-            compilation_options: Default::default(),
-            cache: None,
-        });
-
-        let input = [1.0_f32, 3.0, 5.0];
-
-        let work_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("work buffer"),
+        let uniform_buffer_size = std::mem::size_of::<UniformData>();
+        let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("uniform buffer"),
             mapped_at_creation: false,
-            size: std::mem::size_of_val(&input) as u64,
-            usage: wgpu::BufferUsages::STORAGE
-                | wgpu::BufferUsages::COPY_SRC
-                | wgpu::BufferUsages::COPY_DST,
+            size: UniformData::min_size().get(),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
-
-        let result_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("work result buffer"),
-            mapped_at_creation: false,
-            size: std::mem::size_of_val(&input) as u64,
-            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-        });
-
-        queue.write_buffer(&work_buffer, 0, bytemuck::cast_slice(&input));
 
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("work buffer bind group"),
-            layout: &compute_pipeline.get_bind_group_layout(0),
+            label: Some("Render bind group"),
+            layout: &render_pipeline.get_bind_group_layout(0),
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
-                resource: work_buffer.as_entire_binding(),
+                resource: uniform_buffer.as_entire_binding(),
             }],
         });
 
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("doubling encoder"),
-        });
-
-        let (tx, rx) = flume::bounded(1);
-
-        encoder.map_buffer_on_submit(&result_buffer, wgpu::MapMode::Read, .., move |res| {
-            let _ = tx.send(res);
-        });
-
-        {
-            let mut compute_pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("doubling compute pass"),
-                timestamp_writes: None,
-            });
-
-            compute_pass.set_pipeline(&compute_pipeline);
-            compute_pass.set_bind_group(0, Some(&bind_group), &[]);
-            compute_pass.dispatch_workgroups(input.len() as u32, 1, 1);
-        }
-
-        encoder.copy_buffer_to_buffer(&work_buffer, 0, &result_buffer, 0, result_buffer.size());
-
-        queue.submit([encoder.finish()]);
-
-        // on native this will block the thread until the buffer mapping finishes and the callback runs
-        // on browser this is a no op since the thread cant be blocked
-        device.poll(wgpu::PollType::wait_indefinitely())?;
-
-        rx.recv_async().await??;
-
-        let result = result_buffer.get_mapped_range(..)?;
-
-        let result_data = bytemuck::cast_slice::<u8, f32>(&result).to_vec();
-
-        log::info!("input: {:?}", input);
-        log::info!("result: {:?}", result_data);
-
-        drop(result);
-        result_buffer.unmap();
+        compute_example(&device, &queue).await?;
 
         Ok(Self {
             surface,
@@ -238,7 +275,8 @@ impl State {
             is_surface_configured: false,
             window,
             render_pipeline,
-            compute_pipeline,
+            uniform_buffer,
+            bind_group,
         })
     }
 
@@ -314,6 +352,18 @@ impl State {
             multiview_mask: None,
         };
 
+        let uniform_data = UniformData {
+            color: glam::Vec4::new(0.0, 1.0, 0.0, 1.0),
+            scale: glam::Vec2::new(0.5, 0.5),
+            offset: glam::Vec2::new(-0.5, -0.25),
+        };
+
+        let mut staging = UniformBuffer::new(Vec::<u8>::new());
+        staging.write(&uniform_data)?;
+
+        self.queue
+            .write_buffer(&self.uniform_buffer, 0, staging.as_ref());
+
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -323,11 +373,13 @@ impl State {
         {
             let mut render_pass = encoder.begin_render_pass(&render_pass_desc);
             render_pass.set_pipeline(&self.render_pipeline);
+            render_pass.set_bind_group(0, &self.bind_group, &[]);
             render_pass.draw(0..3, 0..1);
             // render pass is ended when its dropped
         }
 
         self.queue.submit([encoder.finish()]);
+
         self.queue.present(output);
 
         Ok(())
