@@ -222,8 +222,10 @@ impl State {
 
         let result = result_buffer.get_mapped_range(..)?;
 
-        dbg!(input);
-        dbg!(bytemuck::cast_slice::<u8, f32>(&result).to_vec());
+        let result_data = bytemuck::cast_slice::<u8, f32>(&result).to_vec();
+
+        log::info!("input: {:?}", input);
+        log::info!("result: {:?}", result_data);
 
         drop(result);
         result_buffer.unmap();
