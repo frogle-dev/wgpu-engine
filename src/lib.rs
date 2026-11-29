@@ -157,8 +157,7 @@ pub struct State {
 
     render_pipeline: wgpu::RenderPipeline,
 
-    uniform_buffer: wgpu::Buffer,
-    bind_group: wgpu::BindGroup,
+    object_infos: [(UniformData, wgpu::Buffer, wgpu::BindGroup); 100],
 }
 
 impl State {
@@ -249,22 +248,35 @@ impl State {
             cache: None,
         });
 
-        let uniform_buffer_size = std::mem::size_of::<UniformData>();
-        let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("uniform buffer"),
-            mapped_at_creation: false,
-            size: UniformData::min_size().get(),
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-        });
+        let object_infos: [(UniformData, wgpu::Buffer, wgpu::BindGroup); 100] =
+            std::array::from_fn(|i| {
+                use rand::random_range as r;
+                let r1 = || r(-1.0..1.0);
 
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Render bind group"),
-            layout: &render_pipeline.get_bind_group_layout(0),
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: uniform_buffer.as_entire_binding(),
-            }],
-        });
+                let uniform_data = UniformData {
+                    color: glam::vec4(r1(), r1(), r1(), 1.0),
+                    scale: glam::vec2(r(-0.5..0.5), r(-0.5..0.5)),
+                    offset: glam::vec2(r1(), r1()),
+                };
+
+                let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some(&format!("uniform buffer for obj: {i}")),
+                    mapped_at_creation: false,
+                    size: UniformData::min_size().get(),
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                });
+
+                let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some(&format!("Render bind group for obj: {i}")),
+                    layout: &render_pipeline.get_bind_group_layout(0),
+                    entries: &[wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: uniform_buffer.as_entire_binding(),
+                    }],
+                });
+
+                (uniform_data, uniform_buffer, bind_group)
+            });
 
         compute_example(&device, &queue).await?;
 
@@ -276,8 +288,7 @@ impl State {
             is_surface_configured: false,
             window,
             render_pipeline,
-            uniform_buffer,
-            bind_group,
+            object_infos,
         })
     }
 
@@ -353,18 +364,6 @@ impl State {
             multiview_mask: None,
         };
 
-        let uniform_data = UniformData {
-            color: glam::Vec4::new(0.0, 1.0, 0.0, 1.0),
-            scale: glam::Vec2::new(0.5, 0.5),
-            offset: glam::Vec2::new(-0.5, -0.25),
-        };
-
-        let mut staging = UniformBuffer::new(Vec::<u8>::new());
-        staging.write(&uniform_data)?;
-
-        self.queue
-            .write_buffer(&self.uniform_buffer, 0, staging.as_ref());
-
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -374,13 +373,19 @@ impl State {
         {
             let mut render_pass = encoder.begin_render_pass(&render_pass_desc);
             render_pass.set_pipeline(&self.render_pipeline);
-            render_pass.set_bind_group(0, &self.bind_group, &[]);
-            render_pass.draw(0..3, 0..1);
-            // render pass is ended when its dropped
+
+            for (uniform_data, uniform_buffer, bind_group) in &self.object_infos {
+                let mut staging = UniformBuffer::new(Vec::<u8>::new());
+                staging.write(uniform_data)?;
+
+                self.queue.write_buffer(uniform_buffer, 0, staging.as_ref());
+
+                render_pass.set_bind_group(0, bind_group, &[]);
+                render_pass.draw(0..3, 0..1);
+            }
         }
 
         self.queue.submit([encoder.finish()]);
-
         self.queue.present(output);
 
         Ok(())
