@@ -26,6 +26,18 @@ pub enum RendererError {
     #[error("failed requesting wgpu device")]
     RequestDevice(#[from] wgpu::RequestDeviceError),
 
+    #[error("failed to get mapped range from buffer")]
+    MapRange(#[from] wgpu::MapRangeError),
+
+    #[error("failed to map buffer")]
+    Map(#[from] wgpu::BufferAsyncError),
+
+    #[error("device poll failed")]
+    Poll(#[from] wgpu::PollError),
+
+    #[error("buffer map callback never reported back")]
+    CallbackDropped(#[from] flume::RecvError),
+
     #[error("failed starting winit event loop")]
     EventLoop(#[from] winit::error::EventLoopError),
 
@@ -43,6 +55,7 @@ pub struct State {
     window: Arc<Window>,
 
     render_pipeline: wgpu::RenderPipeline,
+    compute_pipeline: wgpu::ComputePipeline,
 }
 
 impl State {
@@ -104,7 +117,7 @@ impl State {
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Hardcoded red triangle shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/vert.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/triangle.wgsl").into()),
         });
 
         let render_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -133,6 +146,88 @@ impl State {
             cache: None,
         });
 
+        let compute = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Doubling compute shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/comp.wgsl").into()),
+        });
+
+        let compute_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("Doubling compute pipeline"),
+            layout: None,
+            module: &compute,
+            entry_point: None,
+            compilation_options: Default::default(),
+            cache: None,
+        });
+
+        let input = [1.0_f32, 3.0, 5.0];
+
+        let work_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("work buffer"),
+            mapped_at_creation: false,
+            size: std::mem::size_of_val(&input) as u64,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_SRC
+                | wgpu::BufferUsages::COPY_DST,
+        });
+
+        let result_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("work result buffer"),
+            mapped_at_creation: false,
+            size: std::mem::size_of_val(&input) as u64,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        });
+
+        queue.write_buffer(&work_buffer, 0, bytemuck::cast_slice(&input));
+
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("work buffer bind group"),
+            layout: &compute_pipeline.get_bind_group_layout(0),
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: work_buffer.as_entire_binding(),
+            }],
+        });
+
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("doubling encoder"),
+        });
+
+        let (tx, rx) = flume::bounded(1);
+
+        encoder.map_buffer_on_submit(&result_buffer, wgpu::MapMode::Read, .., move |res| {
+            let _ = tx.send(res);
+        });
+
+        {
+            let mut compute_pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("doubling compute pass"),
+                timestamp_writes: None,
+            });
+
+            compute_pass.set_pipeline(&compute_pipeline);
+            compute_pass.set_bind_group(0, Some(&bind_group), &[]);
+            compute_pass.dispatch_workgroups(input.len() as u32, 1, 1);
+        }
+
+        encoder.copy_buffer_to_buffer(&work_buffer, 0, &result_buffer, 0, result_buffer.size());
+
+        queue.submit([encoder.finish()]);
+
+        // on native this will block the thread until the buffer mapping finishes and the callback runs
+        // on browser this is a no op since the thread cant be blocked
+        device.poll(wgpu::PollType::wait_indefinitely())?;
+
+        rx.recv_async().await??;
+
+        let result = result_buffer.get_mapped_range(..)?;
+
+        dbg!(input);
+        dbg!(bytemuck::cast_slice::<u8, f32>(&result).to_vec());
+
+        drop(result);
+        result_buffer.unmap();
+
         Ok(Self {
             surface,
             device,
@@ -141,6 +236,7 @@ impl State {
             is_surface_configured: false,
             window,
             render_pipeline,
+            compute_pipeline,
         })
     }
 
@@ -229,7 +325,7 @@ impl State {
             // render pass is ended when its dropped
         }
 
-        self.queue.submit(std::iter::once(encoder.finish()));
+        self.queue.submit([encoder.finish()]);
         self.queue.present(output);
 
         Ok(())
