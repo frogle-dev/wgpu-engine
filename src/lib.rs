@@ -10,11 +10,11 @@ use winit::{
     window::Window,
 };
 
+use rand::RngExt;
+
 use encase::{ShaderType, UniformBuffer};
 
 use web_time::Instant;
-
-use rand::random_range;
 
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::*;
@@ -144,11 +144,13 @@ async fn compute_example(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<(
 }
 
 #[derive(ShaderType, Clone)]
-struct UniformData {
+struct ObjectData {
     color: glam::Vec4,
     scale: glam::Vec2,
     offset: glam::Vec2,
 }
+
+const NUM_OBJECTS: usize = 100;
 
 pub struct State {
     surface: wgpu::Surface<'static>,
@@ -161,7 +163,11 @@ pub struct State {
 
     render_pipeline: wgpu::RenderPipeline,
 
-    object_infos: [(UniformData, wgpu::Buffer, wgpu::BindGroup); 100],
+    object_infos: [ObjectData; 100],
+
+    bind_group: wgpu::BindGroup,
+
+    storage_buffer: wgpu::Buffer,
 
     instant: Instant,
 }
@@ -254,34 +260,30 @@ impl State {
             cache: None,
         });
 
-        let object_infos: [(UniformData, wgpu::Buffer, wgpu::BindGroup); 100] =
-            std::array::from_fn(|i| {
-                let r = || random_range(-1.0..1.0);
+        let storage_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("storage buffer for objs"),
+            mapped_at_creation: false,
+            size: ObjectData::min_size().get() * NUM_OBJECTS as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        });
 
-                let uniform_data = UniformData {
-                    color: glam::vec4(r(), r(), r(), 1.0),
-                    scale: glam::vec2(r(), r()),
-                    offset: glam::vec2(r(), r()),
-                };
+        let mut rng = rand::rng();
+        let mut r = || rng.random_range(-1.0..1.0);
 
-                let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some(&format!("uniform buffer for obj: {i}")),
-                    mapped_at_creation: false,
-                    size: UniformData::min_size().get(),
-                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                });
+        let object_infos: [ObjectData; NUM_OBJECTS] = std::array::from_fn(|_| ObjectData {
+            color: glam::vec4(r(), r(), r(), 1.0),
+            scale: glam::vec2(r(), r()),
+            offset: glam::vec2(r(), r()),
+        });
 
-                let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some(&format!("Render bind group for obj: {i}")),
-                    layout: &render_pipeline.get_bind_group_layout(0),
-                    entries: &[wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: uniform_buffer.as_entire_binding(),
-                    }],
-                });
-
-                (uniform_data, uniform_buffer, bind_group)
-            });
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some(&format!("Render bind group for objs")),
+            layout: &render_pipeline.get_bind_group_layout(0),
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: storage_buffer.as_entire_binding(),
+            }],
+        });
 
         let instant = Instant::now();
 
@@ -296,6 +298,8 @@ impl State {
             window,
             render_pipeline,
             object_infos,
+            bind_group,
+            storage_buffer,
             instant,
         })
     }
@@ -382,27 +386,30 @@ impl State {
             let mut render_pass = encoder.begin_render_pass(&render_pass_desc);
             render_pass.set_pipeline(&self.render_pipeline);
 
-            for (uniform_data, uniform_buffer, bind_group) in &self.object_infos {
+            let object_draw_infos = self.object_infos.each_ref().map(|o| {
                 let t = self.instant.elapsed().as_secs_f32();
 
-                let mut data = uniform_data.clone();
-                data.scale *= glam::vec2((t + data.scale.x).sin(), (t + data.scale.y).cos());
-                data.offset *= glam::vec2((t + data.scale.x).tan(), (t + data.scale.y).tan());
-                data.color *= glam::vec4(
-                    (t + data.color.x).sin(),
-                    (t + data.color.y).cos(),
-                    (t + data.color.z).tan(),
-                    1.0,
-                );
+                ObjectData {
+                    scale: o.scale * glam::vec2((t + o.scale.x).sin(), (t + o.scale.y).cos()),
+                    offset: o.offset * glam::vec2((t + o.scale.x).tan(), (t + o.scale.y).tan()),
+                    color: o.color
+                        * glam::vec4(
+                            (t + o.color.x).sin(),
+                            (t + o.color.y).cos(),
+                            (t + o.color.z).tan(),
+                            1.0,
+                        ),
+                }
+            });
 
-                let mut staging = UniformBuffer::new(Vec::<u8>::new());
-                staging.write(&data)?;
+            let mut staging = UniformBuffer::new(Vec::<u8>::new());
+            staging.write(&object_draw_infos)?;
 
-                self.queue.write_buffer(uniform_buffer, 0, staging.as_ref());
+            self.queue
+                .write_buffer(&self.storage_buffer, 0, staging.as_ref());
 
-                render_pass.set_bind_group(0, &*bind_group, &[]);
-                render_pass.draw(0..3, 0..1);
-            }
+            render_pass.set_bind_group(0, &self.bind_group, &[]);
+            render_pass.draw(0..3, 0..NUM_OBJECTS as u32);
         }
 
         self.queue.submit([encoder.finish()]);

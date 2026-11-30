@@ -4,7 +4,7 @@ struct Data {
     offset: vec2f,
 };
 
-@group(0) @binding(0) var<uniform> data: Data;
+@group(0) @binding(0) var<storage, read> datas: array<Data>;
 
 struct VertexOutput {
     @builtin(position) position: vec4f,
@@ -12,7 +12,7 @@ struct VertexOutput {
 };
 
 @vertex 
-fn vs(@builtin(vertex_index) vertex_idx: u32) -> VertexOutput {
+fn vs(@builtin(vertex_index) vertex_idx: u32, @builtin(instance_index) instance_index: u32) -> VertexOutput {
     let pos = array(
         vec2f(0.0, 0.5),
         vec2f(-0.5, -0.5),
@@ -25,6 +25,8 @@ fn vs(@builtin(vertex_index) vertex_idx: u32) -> VertexOutput {
         vec4f(0, 0, 1, 1),
     );
 
+    let data = datas[instance_index];
+
     var vs_output: VertexOutput;
     vs_output.position = vec4f(pos[vertex_idx] * data.scale + data.offset, 0.0, 1.0);
     vs_output.color = color[vertex_idx] * data.color;
@@ -34,5 +36,5 @@ fn vs(@builtin(vertex_index) vertex_idx: u32) -> VertexOutput {
 
 @fragment 
 fn fs(fs_input: VertexOutput) -> @location(0) vec4f {
-    return data.color;
+    return fs_input.color;
 }
