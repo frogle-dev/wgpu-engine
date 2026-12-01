@@ -262,6 +262,7 @@ pub struct State {
     bind_group: wgpu::BindGroup,
 
     storage_buffer: wgpu::Buffer,
+    vert_buffer: wgpu::Buffer,
 
     instant: Instant,
 }
@@ -335,7 +336,13 @@ impl State {
                 module: &shader,
                 entry_point: None, // None: must be one vertex entry point
                 compilation_options: Default::default(),
-                buffers: &[],
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: 2 * 4,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &wgpu::vertex_attr_array![
+                        0 => Float32x2,
+                    ],
+                })],
             },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
@@ -360,7 +367,7 @@ impl State {
             label: Some("circle vertex buffer"),
             mapped_at_creation: false,
             size: (vert_data.len() * size_of::<Vertex>()) as u64,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         });
 
         buffer_upload(&queue, &vert_buffer, vert_data.as_slice())?;
@@ -389,10 +396,10 @@ impl State {
                     binding: 0,
                     resource: storage_buffer.as_entire_binding(),
                 },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: vert_buffer.as_entire_binding(),
-                },
+                // wgpu::BindGroupEntry {
+                //     binding: 1,
+                //     resource: vert_buffer.as_entire_binding(),
+                // },
             ],
         });
 
@@ -412,6 +419,7 @@ impl State {
             circle_num_verts: vert_data.len(),
             bind_group,
             storage_buffer,
+            vert_buffer,
             instant,
         })
     }
@@ -488,6 +496,23 @@ impl State {
             multiview_mask: None,
         };
 
+        let object_draw_infos = self.object_infos.each_ref().map(|o| {
+            let t = self.instant.elapsed().as_secs_f32();
+
+            ObjectData {
+                scale: o.scale * glam::vec2((t + o.scale.x).sin(), (t + o.scale.y).cos()),
+                offset: o.offset * glam::vec2((t + o.scale.x).tan(), (t + o.scale.y).tan()),
+                color: glam::vec4(
+                    (t + o.color.x).sin().abs(),
+                    (t + o.color.y).cos().abs(),
+                    (t + o.color.z).tan().abs(),
+                    1.0,
+                ),
+            }
+        });
+
+        buffer_upload(&self.queue, &self.storage_buffer, &object_draw_infos)?;
+
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -497,24 +522,7 @@ impl State {
         {
             let mut render_pass = encoder.begin_render_pass(&render_pass_desc);
             render_pass.set_pipeline(&self.render_pipeline);
-
-            let object_draw_infos = self.object_infos.each_ref().map(|o| {
-                let t = self.instant.elapsed().as_secs_f32();
-
-                ObjectData {
-                    scale: o.scale * glam::vec2((t + o.scale.x).sin(), (t + o.scale.y).cos()),
-                    offset: o.offset * glam::vec2((t + o.scale.x).tan(), (t + o.scale.y).tan()),
-                    color: glam::vec4(
-                        (t + o.color.x).sin().abs(),
-                        (t + o.color.y).cos().abs(),
-                        (t + o.color.z).tan().abs(),
-                        1.0,
-                    ),
-                }
-            });
-
-            buffer_upload(&self.queue, &self.storage_buffer, &object_draw_infos)?;
-
+            render_pass.set_vertex_buffer(0, self.vert_buffer.slice(..));
             render_pass.set_bind_group(0, &self.bind_group, &[]);
             render_pass.draw(0..self.circle_num_verts as u32, 0..NUM_OBJECTS as u32);
         }
