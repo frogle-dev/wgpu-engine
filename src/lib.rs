@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{f32::consts::PI, sync::Arc};
 
 use thiserror::Error;
 
@@ -12,7 +12,10 @@ use winit::{
 
 use rand::RngExt;
 
-use encase::{ShaderType, UniformBuffer};
+use encase::{
+    ShaderType, StorageBuffer, UniformBuffer,
+    internal::{BufferMut, WriteInto},
+};
 
 use web_time::Instant;
 
@@ -52,6 +55,9 @@ pub enum RendererError {
 
     #[error("wgpu current surface texture lost")]
     LostDevice,
+
+    #[error("size of data is 0")]
+    SizeZero,
 }
 
 async fn compute_example(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<(), RendererError> {
@@ -74,7 +80,7 @@ async fn compute_example(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<(
     let work_buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("work buffer"),
         mapped_at_creation: false,
-        size: std::mem::size_of_val(&input) as u64,
+        size: size_of_val(&input) as u64,
         usage: wgpu::BufferUsages::STORAGE
             | wgpu::BufferUsages::COPY_SRC
             | wgpu::BufferUsages::COPY_DST,
@@ -83,7 +89,7 @@ async fn compute_example(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<(
     let result_buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("work result buffer"),
         mapped_at_creation: false,
-        size: std::mem::size_of_val(&input) as u64,
+        size: size_of_val(&input) as u64,
         usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
     });
 
@@ -143,7 +149,7 @@ async fn compute_example(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<(
     return Ok(());
 }
 
-#[derive(ShaderType, Clone)]
+#[derive(ShaderType)]
 struct ObjectData {
     color: glam::Vec4,
     scale: glam::Vec2,
@@ -151,6 +157,92 @@ struct ObjectData {
 }
 
 const NUM_OBJECTS: usize = 100;
+
+#[derive(ShaderType)]
+struct Vertex {
+    pos: glam::Vec2,
+}
+
+fn create_circle_verts(
+    radius: f32,
+    subdivisions: u32,
+    inner_radius: f32,
+    start_angle: f32,
+    end_angle: f32,
+) -> Vec<Vertex> {
+    let num_verts = subdivisions * 3 * 2;
+    let mut vert_data = Vec::<Vertex>::with_capacity(num_verts as usize);
+
+    for i in 0..subdivisions {
+        let angle1 =
+            start_angle + (i as f32 + 0.0) * (end_angle - start_angle) / subdivisions as f32;
+        let angle2 =
+            start_angle + (i as f32 + 1.0) * (end_angle - start_angle) / subdivisions as f32;
+
+        let c1 = angle1.cos();
+        let s1 = angle1.sin();
+        let c2 = angle2.cos();
+        let s2 = angle2.sin();
+
+        // 1st triangle
+        vert_data.push(Vertex {
+            pos: glam::vec2(c1 * radius, s1 * radius),
+        });
+
+        vert_data.push(Vertex {
+            pos: glam::vec2(c2 * radius, s2 * radius),
+        });
+        vert_data.push(Vertex {
+            pos: glam::vec2(c1 * inner_radius, s1 * inner_radius),
+        });
+
+        // 2nd triangle
+        vert_data.push(Vertex {
+            pos: glam::vec2(c1 * inner_radius, s1 * inner_radius),
+        });
+        vert_data.push(Vertex {
+            pos: glam::vec2(c2 * radius, s2 * radius),
+        });
+        vert_data.push(Vertex {
+            pos: glam::vec2(c2 * inner_radius, s2 * inner_radius),
+        });
+    }
+
+    vert_data
+}
+
+struct WriteOnlyBuf<'a>(wgpu::WriteOnly<'a, [u8]>);
+
+impl<'a> BufferMut for WriteOnlyBuf<'a> {
+    fn capacity(&self) -> usize {
+        self.0.len() * size_of::<u8>()
+    }
+
+    fn write_slice(&mut self, offset: usize, val: &[u8]) {
+        self.0
+            .slice(offset..offset + val.len())
+            .copy_from_slice(val);
+    }
+
+    fn write<const N: usize>(&mut self, offset: usize, val: &[u8; N]) {
+        self.write_slice(offset, val);
+    }
+}
+
+fn buffer_upload(
+    queue: &wgpu::Queue,
+    buffer: &wgpu::Buffer,
+    data: &(impl ShaderType + WriteInto + ?Sized),
+) -> Result<(), RendererError> {
+    let mut view = queue
+        .write_buffer_with(buffer, 0, data.size())
+        .expect("failed to get write buffer view");
+
+    let mut buffer = StorageBuffer::new(WriteOnlyBuf(view.slice(..)));
+    buffer.write(data)?;
+
+    Ok(())
+}
 
 pub struct State {
     surface: wgpu::Surface<'static>,
@@ -164,6 +256,8 @@ pub struct State {
     render_pipeline: wgpu::RenderPipeline,
 
     object_infos: [ObjectData; 100],
+
+    circle_num_verts: usize,
 
     bind_group: wgpu::BindGroup,
 
@@ -260,6 +354,17 @@ impl State {
             cache: None,
         });
 
+        let vert_data = create_circle_verts(1.0, 24, 0.5, 0.0, PI * 2.0);
+
+        let vert_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("circle vertex buffer"),
+            mapped_at_creation: false,
+            size: (vert_data.len() * size_of::<Vertex>()) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        });
+
+        buffer_upload(&queue, &vert_buffer, vert_data.as_slice())?;
+
         let storage_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("storage buffer for objs"),
             mapped_at_creation: false,
@@ -279,10 +384,16 @@ impl State {
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some(&format!("Render bind group for objs")),
             layout: &render_pipeline.get_bind_group_layout(0),
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: storage_buffer.as_entire_binding(),
-            }],
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: storage_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: vert_buffer.as_entire_binding(),
+                },
+            ],
         });
 
         let instant = Instant::now();
@@ -298,6 +409,7 @@ impl State {
             window,
             render_pipeline,
             object_infos,
+            circle_num_verts: vert_data.len(),
             bind_group,
             storage_buffer,
             instant,
@@ -320,7 +432,7 @@ impl State {
         }
     }
 
-    fn update(&mut self) {}
+    // fn update(&mut self) {}
 
     pub fn render(&mut self) -> Result<(), RendererError> {
         self.window.request_redraw();
@@ -392,24 +504,23 @@ impl State {
                 ObjectData {
                     scale: o.scale * glam::vec2((t + o.scale.x).sin(), (t + o.scale.y).cos()),
                     offset: o.offset * glam::vec2((t + o.scale.x).tan(), (t + o.scale.y).tan()),
-                    color: o.color
-                        * glam::vec4(
-                            (t + o.color.x).sin(),
-                            (t + o.color.y).cos(),
-                            (t + o.color.z).tan(),
-                            1.0,
-                        ),
+                    color: glam::vec4(
+                        (t + o.color.x).sin().abs(),
+                        (t + o.color.y).cos().abs(),
+                        (t + o.color.z).tan().abs(),
+                        1.0,
+                    ),
                 }
             });
 
-            let mut staging = UniformBuffer::new(Vec::<u8>::new());
+            let mut staging = StorageBuffer::new(Vec::<u8>::new());
             staging.write(&object_draw_infos)?;
 
             self.queue
                 .write_buffer(&self.storage_buffer, 0, staging.as_ref());
 
             render_pass.set_bind_group(0, &self.bind_group, &[]);
-            render_pass.draw(0..3, 0..NUM_OBJECTS as u32);
+            render_pass.draw(0..self.circle_num_verts as u32, 0..NUM_OBJECTS as u32);
         }
 
         self.queue.submit([encoder.finish()]);
@@ -483,7 +594,7 @@ impl ApplicationHandler<State> for App {
     }
 
     #[allow(unused_mut)]
-    fn user_event(&mut self, event_loop: &ActiveEventLoop, mut event: State) {
+    fn user_event(&mut self, _event_loop: &ActiveEventLoop, mut event: State) {
         #[cfg(target_arch = "wasm32")]
         {
             event.window.request_redraw();
