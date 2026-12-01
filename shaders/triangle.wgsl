@@ -1,11 +1,11 @@
-struct Data {
-    color: vec4f,
-    scale: vec2f,
-    offset: vec2f,
-};
-
 struct Vertex {
     @location(0) pos: vec2f,
+};
+
+struct VertexInstanced {
+    @location(1) color: vec4f,
+    @location(2) scale: vec2f,
+    @location(3) offset: vec2f,
 };
 
 struct VertexOutput {
@@ -13,12 +13,12 @@ struct VertexOutput {
     @location(0) color: vec4f,
 };
 
-@group(0) @binding(0) var<storage, read> datas: array<Data>;
+// @group(0) @binding(0) var<storage, read> datas: array<Data>;
 
 // @group(0) @binding(1) var<storage, read> vert_pos: array<Vertex>;
 
 @vertex 
-fn vs(vert: Vertex, @builtin(instance_index) instance_index: u32) -> VertexOutput {
+fn vs(vert: Vertex, vert_inst: VertexInstanced) -> VertexOutput {
     let pos = array(
         vec2f(0.0, 0.5),
         vec2f(-0.5, -0.5),
@@ -31,11 +31,11 @@ fn vs(vert: Vertex, @builtin(instance_index) instance_index: u32) -> VertexOutpu
         vec4f(0.25, 0.25, 0.25, 1),
     );
 
-    let data = datas[instance_index];
+    // let data = datas[instance_index];
 
     var vs_output: VertexOutput;
-    vs_output.position = vec4f(vert.pos * data.scale + data.offset, 0.0, 1.0);
-    vs_output.color = data.color;
+    vs_output.position = vec4f(vert.pos * vert_inst.scale + vert_inst.offset, 0.0, 1.0);
+    vs_output.color = vert_inst.color;
 
     return vs_output;
 }

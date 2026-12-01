@@ -182,14 +182,14 @@ async fn compute_example(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<(
     return Ok(());
 }
 
+const NUM_OBJECTS: usize = 100;
+
 #[derive(ShaderType)]
 struct ObjectData {
     color: glam::Vec4,
     scale: glam::Vec2,
     offset: glam::Vec2,
 }
-
-const NUM_OBJECTS: usize = 100;
 
 #[derive(ShaderType)]
 struct Vertex {
@@ -259,9 +259,8 @@ pub struct State {
 
     circle_num_verts: usize,
 
-    bind_group: wgpu::BindGroup,
-
-    storage_buffer: wgpu::Buffer,
+    // bind_group: wgpu::BindGroup,
+    object_buffer: wgpu::Buffer,
     vert_buffer: wgpu::Buffer,
 
     instant: Instant,
@@ -336,13 +335,24 @@ impl State {
                 module: &shader,
                 entry_point: None, // None: must be one vertex entry point
                 compilation_options: Default::default(),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: 2 * 4,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![
-                        0 => Float32x2,
-                    ],
-                })],
+                buffers: &[
+                    Some(wgpu::VertexBufferLayout {
+                        array_stride: 4 * 2,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &wgpu::vertex_attr_array![
+                            0 => Float32x2, // pos
+                        ],
+                    }),
+                    Some(wgpu::VertexBufferLayout {
+                        array_stride: 4 * (4 + 2 + 2),
+                        step_mode: wgpu::VertexStepMode::Instance,
+                        attributes: &wgpu::vertex_attr_array![
+                            1 => Float32x4, // color
+                            2 => Float32x2, // scale
+                            3 => Float32x2, // offset
+                        ],
+                    }),
+                ],
             },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
@@ -372,11 +382,11 @@ impl State {
 
         buffer_upload(&queue, &vert_buffer, vert_data.as_slice())?;
 
-        let storage_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        let object_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("storage buffer for objs"),
             mapped_at_creation: false,
             size: ObjectData::min_size().get() * NUM_OBJECTS as u64,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         });
 
         let mut rng = rand::rng();
@@ -388,20 +398,20 @@ impl State {
             offset: glam::vec2(r(), r()),
         });
 
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some(&format!("Render bind group for objs")),
-            layout: &render_pipeline.get_bind_group_layout(0),
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: storage_buffer.as_entire_binding(),
-                },
-                // wgpu::BindGroupEntry {
-                //     binding: 1,
-                //     resource: vert_buffer.as_entire_binding(),
-                // },
-            ],
-        });
+        // let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        //     label: Some(&format!("Render bind group for objs")),
+        //     layout: &render_pipeline.get_bind_group_layout(0),
+        //     entries: &[
+        //         wgpu::BindGroupEntry {
+        //             binding: 0,
+        //             resource: storage_buffer.as_entire_binding(),
+        //         },
+        //         // wgpu::BindGroupEntry {
+        //         //     binding: 1,
+        //         //     resource: vert_buffer.as_entire_binding(),
+        //         // },
+        //     ],
+        // });
 
         let instant = Instant::now();
 
@@ -417,8 +427,8 @@ impl State {
             render_pipeline,
             object_infos,
             circle_num_verts: vert_data.len(),
-            bind_group,
-            storage_buffer,
+            // bind_group,
+            object_buffer,
             vert_buffer,
             instant,
         })
@@ -511,7 +521,7 @@ impl State {
             }
         });
 
-        buffer_upload(&self.queue, &self.storage_buffer, &object_draw_infos)?;
+        buffer_upload(&self.queue, &self.object_buffer, &object_draw_infos)?;
 
         let mut encoder = self
             .device
@@ -523,7 +533,8 @@ impl State {
             let mut render_pass = encoder.begin_render_pass(&render_pass_desc);
             render_pass.set_pipeline(&self.render_pipeline);
             render_pass.set_vertex_buffer(0, self.vert_buffer.slice(..));
-            render_pass.set_bind_group(0, &self.bind_group, &[]);
+            render_pass.set_vertex_buffer(1, self.object_buffer.slice(..));
+            // render_pass.set_bind_group(0, &self.bind_group, &[]);
             render_pass.draw(0..self.circle_num_verts as u32, 0..NUM_OBJECTS as u32);
         }
 
