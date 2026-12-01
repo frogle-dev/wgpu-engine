@@ -60,6 +60,39 @@ pub enum RendererError {
     SizeZero,
 }
 
+struct WriteOnlyBuf<'a>(wgpu::WriteOnly<'a, [u8]>);
+
+impl<'a> BufferMut for WriteOnlyBuf<'a> {
+    fn capacity(&self) -> usize {
+        self.0.len() * size_of::<u8>()
+    }
+
+    fn write_slice(&mut self, offset: usize, val: &[u8]) {
+        self.0
+            .slice(offset..offset + val.len())
+            .copy_from_slice(val);
+    }
+
+    fn write<const N: usize>(&mut self, offset: usize, val: &[u8; N]) {
+        self.write_slice(offset, val);
+    }
+}
+
+fn buffer_upload(
+    queue: &wgpu::Queue,
+    buffer: &wgpu::Buffer,
+    data: &(impl ShaderType + WriteInto + ?Sized),
+) -> Result<(), RendererError> {
+    let mut view = queue
+        .write_buffer_with(buffer, 0, data.size())
+        .expect("failed to get write buffer view");
+
+    let mut buffer = StorageBuffer::new(WriteOnlyBuf(view.slice(..)));
+    buffer.write(data)?;
+
+    Ok(())
+}
+
 async fn compute_example(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<(), RendererError> {
     let compute = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("Doubling compute shader"),
@@ -93,7 +126,7 @@ async fn compute_example(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<(
         usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
     });
 
-    queue.write_buffer(&work_buffer, 0, bytemuck::cast_slice(&input));
+    buffer_upload(queue, &work_buffer, &input)?;
 
     let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("work buffer bind group"),
@@ -209,39 +242,6 @@ fn create_circle_verts(
     }
 
     vert_data
-}
-
-struct WriteOnlyBuf<'a>(wgpu::WriteOnly<'a, [u8]>);
-
-impl<'a> BufferMut for WriteOnlyBuf<'a> {
-    fn capacity(&self) -> usize {
-        self.0.len() * size_of::<u8>()
-    }
-
-    fn write_slice(&mut self, offset: usize, val: &[u8]) {
-        self.0
-            .slice(offset..offset + val.len())
-            .copy_from_slice(val);
-    }
-
-    fn write<const N: usize>(&mut self, offset: usize, val: &[u8; N]) {
-        self.write_slice(offset, val);
-    }
-}
-
-fn buffer_upload(
-    queue: &wgpu::Queue,
-    buffer: &wgpu::Buffer,
-    data: &(impl ShaderType + WriteInto + ?Sized),
-) -> Result<(), RendererError> {
-    let mut view = queue
-        .write_buffer_with(buffer, 0, data.size())
-        .expect("failed to get write buffer view");
-
-    let mut buffer = StorageBuffer::new(WriteOnlyBuf(view.slice(..)));
-    buffer.write(data)?;
-
-    Ok(())
 }
 
 pub struct State {
@@ -513,11 +513,7 @@ impl State {
                 }
             });
 
-            let mut staging = StorageBuffer::new(Vec::<u8>::new());
-            staging.write(&object_draw_infos)?;
-
-            self.queue
-                .write_buffer(&self.storage_buffer, 0, staging.as_ref());
+            buffer_upload(&self.queue, &self.storage_buffer, &object_draw_infos)?;
 
             render_pass.set_bind_group(0, &self.bind_group, &[]);
             render_pass.draw(0..self.circle_num_verts as u32, 0..NUM_OBJECTS as u32);
