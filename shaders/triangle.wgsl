@@ -1,11 +1,12 @@
 struct Vertex {
     @location(0) pos: vec2f,
+    @location(1) color: vec4f,
 };
 
 struct VertexInstanced {
-    @location(1) color: vec4f,
-    @location(2) scale: vec2f,
-    @location(3) offset: vec2f,
+    @location(2) color: vec4f,
+    @location(3) scale: vec2f,
+    @location(4) offset: vec2f,
 };
 
 struct VertexOutput {
@@ -35,7 +36,7 @@ fn vs(vert: Vertex, vert_inst: VertexInstanced) -> VertexOutput {
 
     var vs_output: VertexOutput;
     vs_output.position = vec4f(vert.pos * vert_inst.scale + vert_inst.offset, 0.0, 1.0);
-    vs_output.color = vert_inst.color;
+    vs_output.color = vert_inst.color * vert.color;
 
     return vs_output;
 }

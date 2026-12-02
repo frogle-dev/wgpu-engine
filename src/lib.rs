@@ -1,6 +1,14 @@
-use std::{f32::consts::PI, sync::Arc};
+mod gpuvec;
 
+use gpuvec::{GpuVec4, gpuvec4};
+
+use glam::{Vec2, vec2};
+
+use rand::RngExt;
 use thiserror::Error;
+use web_time::Instant;
+
+use std::{f32::consts::PI, sync::Arc};
 
 use winit::{
     application::ApplicationHandler,
@@ -10,19 +18,17 @@ use winit::{
     window::Window,
 };
 
-use rand::RngExt;
-
 use encase::{
     ShaderType, StorageBuffer, UniformBuffer,
     internal::{BufferMut, WriteInto},
 };
 
-use web_time::Instant;
-
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::*;
 #[cfg(target_arch = "wasm32")]
 use winit::platform::web::EventLoopExtWebSys;
+
+use wgpu::util::DeviceExt;
 
 #[derive(Error, Debug)]
 pub enum RendererError {
@@ -184,16 +190,19 @@ async fn compute_example(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<(
 
 const NUM_OBJECTS: usize = 100;
 
-#[derive(ShaderType)]
+#[repr(C)]
+#[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
 struct ObjectData {
-    color: glam::Vec4,
-    scale: glam::Vec2,
-    offset: glam::Vec2,
+    color: GpuVec4,
+    scale: Vec2,
+    offset: Vec2,
 }
 
-#[derive(ShaderType)]
+#[repr(C)]
+#[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
 struct Vertex {
-    pos: glam::Vec2,
+    pos: Vec2,
+    color: GpuVec4,
 }
 
 fn create_circle_verts(
@@ -203,43 +212,49 @@ fn create_circle_verts(
     start_angle: f32,
     end_angle: f32,
 ) -> Vec<Vertex> {
+    ////////// TODO: could make this faster by writing directly into a gpu buffer
+
     let num_verts = subdivisions * 3 * 2;
     let mut vert_data = Vec::<Vertex>::with_capacity(num_verts as usize);
 
-    for i in 0..subdivisions {
-        let angle1 =
-            start_angle + (i as f32 + 0.0) * (end_angle - start_angle) / subdivisions as f32;
-        let angle2 =
-            start_angle + (i as f32 + 1.0) * (end_angle - start_angle) / subdivisions as f32;
+    let inner_color = gpuvec4(1.0, 1.0, 1.0, 1.0);
+    let outer_color = gpuvec4(0.1, 0.1, 0.1, 1.0);
 
-        let c1 = angle1.cos();
-        let s1 = angle1.sin();
-        let c2 = angle2.cos();
-        let s2 = angle2.sin();
+    let angle_step = (end_angle - start_angle) / subdivisions as f32;
 
-        // 1st triangle
-        vert_data.push(Vertex {
-            pos: glam::vec2(c1 * radius, s1 * radius),
-        });
+    let (mut s2, mut c2) = start_angle.sin_cos();
 
-        vert_data.push(Vertex {
-            pos: glam::vec2(c2 * radius, s2 * radius),
-        });
-        vert_data.push(Vertex {
-            pos: glam::vec2(c1 * inner_radius, s1 * inner_radius),
-        });
+    vert_data.extend((0..subdivisions).flat_map(|i| {
+        let angle2 = start_angle + (i + 1) as f32 * angle_step;
 
-        // 2nd triangle
-        vert_data.push(Vertex {
-            pos: glam::vec2(c1 * inner_radius, s1 * inner_radius),
-        });
-        vert_data.push(Vertex {
-            pos: glam::vec2(c2 * radius, s2 * radius),
-        });
-        vert_data.push(Vertex {
-            pos: glam::vec2(c2 * inner_radius, s2 * inner_radius),
-        });
-    }
+        let (s1, c1) = (s2, c2);
+        (s2, c2) = angle2.sin_cos();
+
+        let outer1 = Vertex {
+            pos: vec2(c1 * radius, s1 * radius),
+            color: outer_color,
+        };
+
+        let outer2 = Vertex {
+            pos: vec2(c2 * radius, s2 * radius),
+            color: outer_color,
+        };
+
+        let inner1 = Vertex {
+            pos: vec2(c1 * inner_radius, s1 * inner_radius),
+            color: inner_color,
+        };
+
+        let inner2 = Vertex {
+            pos: vec2(c2 * inner_radius, s2 * inner_radius),
+            color: inner_color,
+        };
+
+        [
+            outer1, outer2, inner1, // triangle 1
+            inner1, outer2, inner2, // triangle 2
+        ]
+    }));
 
     vert_data
 }
@@ -259,7 +274,6 @@ pub struct State {
 
     circle_num_verts: usize,
 
-    // bind_group: wgpu::BindGroup,
     object_buffer: wgpu::Buffer,
     vert_buffer: wgpu::Buffer,
 
@@ -271,10 +285,7 @@ impl State {
         let size = window.inner_size();
 
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            // #[cfg(not(target_arch = "wasm32"))]
             backends: wgpu::Backends::PRIMARY,
-            // #[cfg(target_arch = "wasm32")]
-            // backends: wgpu::Backends::BROWSER_WEBGPU,
             flags: Default::default(),
             memory_budget_thresholds: Default::default(),
             backend_options: Default::default(),
@@ -337,19 +348,20 @@ impl State {
                 compilation_options: Default::default(),
                 buffers: &[
                     Some(wgpu::VertexBufferLayout {
-                        array_stride: 4 * 2,
+                        array_stride: size_of::<Vertex>() as u64,
                         step_mode: wgpu::VertexStepMode::Vertex,
                         attributes: &wgpu::vertex_attr_array![
                             0 => Float32x2, // pos
+                            1 => Float32x4, // color
                         ],
                     }),
                     Some(wgpu::VertexBufferLayout {
-                        array_stride: 4 * (4 + 2 + 2),
+                        array_stride: size_of::<ObjectData>() as u64,
                         step_mode: wgpu::VertexStepMode::Instance,
                         attributes: &wgpu::vertex_attr_array![
-                            1 => Float32x4, // color
-                            2 => Float32x2, // scale
-                            3 => Float32x2, // offset
+                            2 => Float32x4, // color
+                            3 => Float32x2, // scale
+                            4 => Float32x2, // offset
                         ],
                     }),
                 ],
@@ -373,19 +385,16 @@ impl State {
 
         let vert_data = create_circle_verts(1.0, 24, 0.5, 0.0, PI * 2.0);
 
-        let vert_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        let vert_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("circle vertex buffer"),
-            mapped_at_creation: false,
-            size: (vert_data.len() * size_of::<Vertex>()) as u64,
+            contents: bytemuck::cast_slice(&vert_data),
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         });
-
-        buffer_upload(&queue, &vert_buffer, vert_data.as_slice())?;
 
         let object_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("storage buffer for objs"),
             mapped_at_creation: false,
-            size: ObjectData::min_size().get() * NUM_OBJECTS as u64,
+            size: size_of::<ObjectData>() as u64 * NUM_OBJECTS as u64,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         });
 
@@ -393,25 +402,10 @@ impl State {
         let mut r = || rng.random_range(-1.0..1.0);
 
         let object_infos: [ObjectData; NUM_OBJECTS] = std::array::from_fn(|_| ObjectData {
-            color: glam::vec4(r(), r(), r(), 1.0),
-            scale: glam::vec2(r(), r()),
-            offset: glam::vec2(r(), r()),
+            color: gpuvec4(r(), r(), r(), 1.0),
+            scale: vec2(r(), r()),
+            offset: vec2(r(), r()),
         });
-
-        // let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        //     label: Some(&format!("Render bind group for objs")),
-        //     layout: &render_pipeline.get_bind_group_layout(0),
-        //     entries: &[
-        //         wgpu::BindGroupEntry {
-        //             binding: 0,
-        //             resource: storage_buffer.as_entire_binding(),
-        //         },
-        //         // wgpu::BindGroupEntry {
-        //         //     binding: 1,
-        //         //     resource: vert_buffer.as_entire_binding(),
-        //         // },
-        //     ],
-        // });
 
         let instant = Instant::now();
 
@@ -427,7 +421,6 @@ impl State {
             render_pipeline,
             object_infos,
             circle_num_verts: vert_data.len(),
-            // bind_group,
             object_buffer,
             vert_buffer,
             instant,
@@ -510,18 +503,22 @@ impl State {
             let t = self.instant.elapsed().as_secs_f32();
 
             ObjectData {
-                scale: o.scale * glam::vec2((t + o.scale.x).sin(), (t + o.scale.y).cos()),
-                offset: o.offset * glam::vec2((t + o.scale.x).tan(), (t + o.scale.y).tan()),
-                color: glam::vec4(
-                    (t + o.color.x).sin().abs(),
-                    (t + o.color.y).cos().abs(),
-                    (t + o.color.z).tan().abs(),
+                scale: o.scale * vec2((t + o.scale.x).sin(), (t + o.scale.y).cos()),
+                offset: o.offset * vec2((t + o.scale.x).tan(), (t + o.scale.y).tan()),
+                color: gpuvec4(
+                    (t + o.color.x()).sin().abs(),
+                    (t + o.color.y()).cos().abs(),
+                    (t + o.color.z()).tan().abs(),
                     1.0,
                 ),
             }
         });
 
-        buffer_upload(&self.queue, &self.object_buffer, &object_draw_infos)?;
+        self.queue.write_buffer(
+            &self.object_buffer,
+            0,
+            bytemuck::cast_slice(&object_draw_infos),
+        );
 
         let mut encoder = self
             .device
@@ -534,7 +531,6 @@ impl State {
             render_pass.set_pipeline(&self.render_pipeline);
             render_pass.set_vertex_buffer(0, self.vert_buffer.slice(..));
             render_pass.set_vertex_buffer(1, self.object_buffer.slice(..));
-            // render_pass.set_bind_group(0, &self.bind_group, &[]);
             render_pass.draw(0..self.circle_num_verts as u32, 0..NUM_OBJECTS as u32);
         }
 
