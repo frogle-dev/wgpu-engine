@@ -1,8 +1,9 @@
 mod gpuvec;
 
+use glam::{Vec2, vec2};
 use gpuvec::{GpuVec4, gpuvec4};
 
-use glam::{Vec2, vec2};
+use bytemuck::{Pod, Zeroable, cast_slice};
 
 use rand::RngExt;
 use thiserror::Error;
@@ -19,7 +20,7 @@ use winit::{
 };
 
 use encase::{
-    ShaderType, StorageBuffer, UniformBuffer,
+    ShaderType, StorageBuffer,
     internal::{BufferMut, WriteInto},
 };
 
@@ -177,7 +178,7 @@ async fn compute_example(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<(
     let result = {
         // scope is to drop view after getting the data out of it
         let view = result_buffer.get_mapped_range(..)?;
-        bytemuck::cast_slice::<u8, f32>(&view).to_vec()
+        cast_slice::<u8, f32>(&view).to_vec()
     };
 
     log::info!("input: {:?}", input);
@@ -191,7 +192,7 @@ async fn compute_example(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<(
 const NUM_OBJECTS: usize = 100;
 
 #[repr(C)]
-#[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
+#[derive(Copy, Clone, Pod, Zeroable)]
 struct ObjectData {
     color: GpuVec4,
     scale: Vec2,
@@ -199,7 +200,7 @@ struct ObjectData {
 }
 
 #[repr(C)]
-#[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
+#[derive(Copy, Clone, Pod, Zeroable)]
 struct Vertex {
     pos: Vec2,
     color: GpuVec4,
@@ -387,7 +388,7 @@ impl State {
 
         let vert_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("circle vertex buffer"),
-            contents: bytemuck::cast_slice(&vert_data),
+            contents: cast_slice(&vert_data),
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         });
 
@@ -514,11 +515,8 @@ impl State {
             }
         });
 
-        self.queue.write_buffer(
-            &self.object_buffer,
-            0,
-            bytemuck::cast_slice(&object_draw_infos),
-        );
+        self.queue
+            .write_buffer(&self.object_buffer, 0, cast_slice(&object_draw_infos));
 
         let mut encoder = self
             .device
