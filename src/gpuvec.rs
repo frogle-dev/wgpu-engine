@@ -1,8 +1,11 @@
 use bytemuck::{Pod, Zeroable};
 use glam::Vec4;
 
-/// unpadded non simd vec4 for convenient alignment in gpu data structs
-/// specifically vertex data where there is no specific padding rules
+/// no 16 byte alignment non simd vec4 for packed alignment in gpu data structs
+/// specifically vertex data where there is no specific alignment rules
+///
+/// [`glam::Vec4`] is aligned by 16 bytes for simd, so it doesnt fit well in
+/// vertex buffer structs
 #[repr(transparent)]
 #[derive(Copy, Clone, Pod, Zeroable)]
 pub struct GpuVec4(pub [f32; 4]);

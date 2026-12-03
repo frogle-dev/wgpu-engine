@@ -1,6 +1,6 @@
 mod gpuvec;
 
-use glam::{Vec2, vec2};
+use glam::{U8Vec4, Vec2, u8vec4, vec2, vec4};
 use gpuvec::{GpuVec4, gpuvec4};
 
 use bytemuck::{Pod, Zeroable, cast_slice};
@@ -194,7 +194,7 @@ const NUM_OBJECTS: usize = 100;
 #[repr(C)]
 #[derive(Copy, Clone, Pod, Zeroable)]
 struct ObjectData {
-    color: GpuVec4,
+    color: U8Vec4,
     scale: Vec2,
     offset: Vec2,
 }
@@ -203,7 +203,7 @@ struct ObjectData {
 #[derive(Copy, Clone, Pod, Zeroable)]
 struct Vertex {
     pos: Vec2,
-    color: GpuVec4,
+    color: U8Vec4,
 }
 
 fn create_circle_verts(
@@ -218,8 +218,8 @@ fn create_circle_verts(
     let num_verts = subdivisions * 3 * 2;
     let mut vert_data = Vec::<Vertex>::with_capacity(num_verts as usize);
 
-    let inner_color = gpuvec4(1.0, 1.0, 1.0, 1.0);
-    let outer_color = gpuvec4(0.1, 0.1, 0.1, 1.0);
+    let inner_color = (vec4(1.0, 1.0, 1.0, 1.0) * 255.0).as_u8vec4();
+    let outer_color = (vec4(0.1, 0.1, 0.1, 1.0) * 255.0).as_u8vec4();
 
     let angle_step = (end_angle - start_angle) / subdivisions as f32;
 
@@ -353,14 +353,14 @@ impl State {
                         step_mode: wgpu::VertexStepMode::Vertex,
                         attributes: &wgpu::vertex_attr_array![
                             0 => Float32x2, // pos
-                            1 => Float32x4, // color
+                            1 => Unorm8x4,  // color
                         ],
                     }),
                     Some(wgpu::VertexBufferLayout {
                         array_stride: size_of::<ObjectData>() as u64,
                         step_mode: wgpu::VertexStepMode::Instance,
                         attributes: &wgpu::vertex_attr_array![
-                            2 => Float32x4, // color
+                            2 => Unorm8x4, // color
                             3 => Float32x2, // scale
                             4 => Float32x2, // offset
                         ],
@@ -403,7 +403,7 @@ impl State {
         let mut r = || rng.random_range(-1.0..1.0);
 
         let object_infos: [ObjectData; NUM_OBJECTS] = std::array::from_fn(|_| ObjectData {
-            color: gpuvec4(r(), r(), r(), 1.0),
+            color: (vec4(r(), r(), r(), 1.0) * 255.0).as_u8vec4(),
             scale: vec2(r(), r()),
             offset: vec2(r(), r()),
         });
@@ -506,12 +506,13 @@ impl State {
             ObjectData {
                 scale: o.scale * vec2((t + o.scale.x).sin(), (t + o.scale.y).cos()),
                 offset: o.offset * vec2((t + o.scale.x).tan(), (t + o.scale.y).tan()),
-                color: gpuvec4(
-                    (t + o.color.x()).sin().abs(),
-                    (t + o.color.y()).cos().abs(),
-                    (t + o.color.z()).tan().abs(),
+                color: (vec4(
+                    (t + o.color.x as f32).sin().abs(),
+                    (t + o.color.y as f32).cos().abs(),
+                    (t + o.color.z as f32).tan().abs(),
                     1.0,
-                ),
+                ) * 255.0)
+                    .as_u8vec4(),
             }
         });
 
