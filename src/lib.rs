@@ -1,4 +1,10 @@
+pub mod app;
+
+mod error;
+mod gpu_util;
 mod gpuvec;
+
+use error::GpuError;
 
 use glam::{U8Vec4, Vec2, u8vec4, vec2, vec4};
 use gpuvec::{GpuVec4, gpuvec4};
@@ -6,101 +12,15 @@ use gpuvec::{GpuVec4, gpuvec4};
 use bytemuck::{Pod, Zeroable, cast_slice};
 
 use rand::RngExt;
-use thiserror::Error;
 use web_time::Instant;
 
 use std::{f32::consts::PI, sync::Arc};
 
-use winit::{
-    application::ApplicationHandler,
-    event::*,
-    event_loop::{ActiveEventLoop, EventLoop},
-    keyboard::{KeyCode, PhysicalKey},
-    window::Window,
-};
-
-use encase::{
-    ShaderType, StorageBuffer,
-    internal::{BufferMut, WriteInto},
-};
-
-#[cfg(target_arch = "wasm32")]
-use wasm_bindgen::prelude::*;
-#[cfg(target_arch = "wasm32")]
-use winit::platform::web::EventLoopExtWebSys;
+use winit::window::Window;
 
 use wgpu::util::DeviceExt;
 
-#[derive(Error, Debug)]
-pub enum RendererError {
-    #[error("failed creating wgpu surface")]
-    CreateSurface(#[from] wgpu::CreateSurfaceError),
-
-    #[error("failed requesting wgpu adapter")]
-    RequestAdapter(#[from] wgpu::RequestAdapterError),
-
-    #[error("failed requesting wgpu device")]
-    RequestDevice(#[from] wgpu::RequestDeviceError),
-
-    #[error("failed to get mapped range from buffer")]
-    MapRange(#[from] wgpu::MapRangeError),
-
-    #[error("failed to map buffer")]
-    Map(#[from] wgpu::BufferAsyncError),
-
-    #[error("device poll failed")]
-    Poll(#[from] wgpu::PollError),
-
-    #[error("buffer map callback never reported back")]
-    CallbackDropped(#[from] flume::RecvError),
-
-    #[error("failed starting winit event loop")]
-    EventLoop(#[from] winit::error::EventLoopError),
-
-    #[error("failed to write to encase staging buffer")]
-    Encase(#[from] encase::internal::Error),
-
-    #[error("wgpu current surface texture lost")]
-    LostDevice,
-
-    #[error("size of data is 0")]
-    SizeZero,
-}
-
-struct WriteOnlyBuf<'a>(wgpu::WriteOnly<'a, [u8]>);
-
-impl<'a> BufferMut for WriteOnlyBuf<'a> {
-    fn capacity(&self) -> usize {
-        self.0.len() * size_of::<u8>()
-    }
-
-    fn write_slice(&mut self, offset: usize, val: &[u8]) {
-        self.0
-            .slice(offset..offset + val.len())
-            .copy_from_slice(val);
-    }
-
-    fn write<const N: usize>(&mut self, offset: usize, val: &[u8; N]) {
-        self.write_slice(offset, val);
-    }
-}
-
-fn buffer_upload(
-    queue: &wgpu::Queue,
-    buffer: &wgpu::Buffer,
-    data: &(impl ShaderType + WriteInto + ?Sized),
-) -> Result<(), RendererError> {
-    let mut view = queue
-        .write_buffer_with(buffer, 0, data.size())
-        .expect("failed to get write buffer view");
-
-    let mut buffer = StorageBuffer::new(WriteOnlyBuf(view.slice(..)));
-    buffer.write(data)?;
-
-    Ok(())
-}
-
-async fn compute_example(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<(), RendererError> {
+async fn compute_example(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<(), GpuError> {
     let compute = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("Doubling compute shader"),
         source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/comp.wgsl").into()),
@@ -133,7 +53,7 @@ async fn compute_example(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<(
         usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
     });
 
-    buffer_upload(queue, &work_buffer, &input)?;
+    gpu_util::storage_upload(queue, &work_buffer, &input)?;
 
     let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("work buffer bind group"),
@@ -282,7 +202,7 @@ pub struct State {
 }
 
 impl State {
-    pub async fn new(window: Arc<Window>) -> Result<Self, RendererError> {
+    pub async fn new(window: Arc<Window>) -> Result<Self, GpuError> {
         let size = window.inner_size();
 
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
@@ -384,7 +304,7 @@ impl State {
             cache: None,
         });
 
-        let (verts, idxs) = create_circle_verts(1.0, 24, 0.5, 0.0, PI * 2.0);
+        let (verts, idxs) = create_circle_verts(0.5, 24, 0.25, 0.0, PI * 2.0);
 
         let vert_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("circle vertex buffer"),
@@ -444,16 +364,9 @@ impl State {
         }
     }
 
-    fn handle_key(&self, event_loop: &ActiveEventLoop, code: KeyCode, is_pressed: bool) {
-        match (code, is_pressed) {
-            (KeyCode::Escape, true) => event_loop.exit(),
-            _ => {}
-        }
-    }
-
     // fn update(&mut self) {}
 
-    pub fn render(&mut self) -> Result<(), RendererError> {
+    pub fn render(&mut self) -> Result<(), GpuError> {
         self.window.request_redraw();
 
         if !self.is_surface_configured {
@@ -477,7 +390,7 @@ impl State {
             }
 
             wgpu::CurrentSurfaceTexture::Lost => {
-                return Err(RendererError::LostDevice);
+                return Err(GpuError::LostDevice);
             }
         };
 
@@ -546,147 +459,4 @@ impl State {
 
         Ok(())
     }
-}
-
-pub struct App {
-    #[cfg(target_arch = "wasm32")]
-    proxy: Option<winit::event_loop::EventLoopProxy<State>>,
-
-    state: Option<State>,
-}
-
-impl App {
-    pub fn new(#[cfg(target_arch = "wasm32")] event_loop: &EventLoop<State>) -> Self {
-        #[cfg(target_arch = "wasm32")]
-        let proxy = Some(event_loop.create_proxy());
-
-        Self {
-            state: None,
-
-            #[cfg(target_arch = "wasm32")]
-            proxy,
-        }
-    }
-}
-
-impl ApplicationHandler<State> for App {
-    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        #[allow(unused_mut)]
-        let mut window_attributes = Window::default_attributes()
-            .with_resizable(true)
-            .with_title("Wgpu test");
-
-        #[cfg(target_arch = "wasm32")]
-        {
-            use wasm_bindgen::JsCast;
-            use winit::platform::web::WindowAttributesExtWebSys;
-
-            const CANVAS_ID: &str = "canvas";
-
-            let window = wgpu::web_sys::window().unwrap_throw();
-            let document = window.document().unwrap_throw();
-            let canvas = document.get_element_by_id(CANVAS_ID).unwrap_throw();
-            let html_canvas_element = canvas.unchecked_into();
-            window_attributes = window_attributes.with_canvas(Some(html_canvas_element));
-        }
-
-        let window = Arc::new(event_loop.create_window(window_attributes).unwrap());
-
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.state = Some(pollster::block_on(State::new(window)).unwrap());
-        }
-
-        #[cfg(target_arch = "wasm32")]
-        {
-            if let Some(proxy) = self.proxy.take() {
-                wasm_bindgen_futures::spawn_local(async move {
-                    assert!(
-                        proxy
-                            .send_event(State::new(window).await.expect("Unable to create canvas!"))
-                            .is_ok()
-                    )
-                });
-            }
-        }
-    }
-
-    #[allow(unused_mut)]
-    fn user_event(&mut self, _event_loop: &ActiveEventLoop, mut event: State) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            event.window.request_redraw();
-            event.resize(
-                event.window.inner_size().width,
-                event.window.inner_size().height,
-            );
-        }
-
-        self.state = Some(event);
-    }
-
-    fn window_event(
-        &mut self,
-        event_loop: &ActiveEventLoop,
-        _window_id: winit::window::WindowId,
-        event: WindowEvent,
-    ) {
-        let state = match &mut self.state {
-            Some(canvas) => canvas,
-            None => return,
-        };
-
-        match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
-            WindowEvent::Resized(size) => state.resize(size.width, size.height),
-            WindowEvent::RedrawRequested => state.render().unwrap(),
-            WindowEvent::KeyboardInput {
-                event:
-                    KeyEvent {
-                        physical_key: PhysicalKey::Code(code),
-                        state: key_state,
-                        ..
-                    },
-                ..
-            } => state.handle_key(event_loop, code, key_state.is_pressed()),
-            _ => {}
-        }
-    }
-}
-
-pub fn run() -> Result<(), RendererError> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let env = env_logger::Env::default().filter_or("RUST_LOG", "info");
-        env_logger::init_from_env(env);
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    {
-        console_log::init_with_level(log::Level::Info).unwrap_throw();
-    }
-
-    let event_loop = EventLoop::with_user_event().build()?;
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let mut app = App::new();
-        event_loop.run_app(&mut app)?;
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    {
-        let app = App::new(&event_loop);
-        event_loop.spawn_app(app);
-    }
-
-    Ok(())
-}
-
-#[cfg(target_arch = "wasm32")]
-#[wasm_bindgen(start)]
-pub fn run_web() -> Result<(), wasm_bindgen::JsValue> {
-    console_error_panic_hook::set_once();
-    run().unwrap_throw();
-
-    Ok(())
 }

@@ -1,6 +1,6 @@
 use std::process::ExitCode;
 
-use wgpu_engine::run;
+use wgpu_engine::app::run;
 
 fn report(err: &dyn std::error::Error) {
     eprintln!("error: {err}");
