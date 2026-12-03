@@ -7,7 +7,6 @@ use bytemuck::{Pod, Zeroable, cast_slice};
 
 use rand::RngExt;
 use thiserror::Error;
-use web_sys::js_sys::Atomics::sub;
 use web_time::Instant;
 
 use std::{f32::consts::PI, sync::Arc};
@@ -213,7 +212,7 @@ fn create_circle_verts(
     inner_radius: f32,
     start_angle: f32,
     end_angle: f32,
-) -> Vec<Vertex> {
+) -> (Vec<Vertex>, Vec<u32>) {
     ////////// TODO: could make this faster by writing directly into a gpu buffer
 
     let num_verts = (subdivisions + 1) * 2;
@@ -225,43 +224,39 @@ fn create_circle_verts(
 
     let angle_step = (end_angle - start_angle) / subdivisions as f32;
 
-    let (mut s2, mut c2) = start_angle.sin_cos();
+    verts.extend((0..=subdivisions).flat_map(|i| {
+        let angle = start_angle + i as f32 * angle_step;
 
-    verts.extend((0..subdivisions).flat_map(|i| {
-        let angle2 = start_angle + (i + 1) as f32 * angle_step;
-
-        let (s1, c1) = (s2, c2);
-        (s2, c2) = angle2.sin_cos();
-
-        let outer1 = Vertex {
-            pos: vec2(c1 * radius, s1 * radius),
-            color: outer_color,
-        };
-
-        let outer2 = Vertex {
-            pos: vec2(c2 * radius, s2 * radius),
-            color: outer_color,
-        };
-
-        let inner1 = Vertex {
-            pos: vec2(c1 * inner_radius, s1 * inner_radius),
-            color: inner_color,
-        };
-
-        let inner2 = Vertex {
-            pos: vec2(c2 * inner_radius, s2 * inner_radius),
-            color: inner_color,
-        };
+        let (s, c) = angle.sin_cos();
 
         [
-            outer1, outer2, inner1, // triangle 1
-            inner1, outer2, inner2, // triangle 2
+            Vertex {
+                pos: vec2(c * radius, s * radius),
+                color: outer_color,
+            },
+            Vertex {
+                pos: vec2(c * inner_radius, s * inner_radius),
+                color: inner_color,
+            },
         ]
     }));
 
-    idxs.chunks(6).map(|chunk| 
+    idxs.extend((0..subdivisions).flat_map(|i| {
+        let offset = i * 2;
 
-    verts
+        [
+            // 1st triangle
+            offset + 0,
+            offset + 1,
+            offset + 2,
+            // 2nd triangle
+            offset + 2,
+            offset + 1,
+            offset + 3,
+        ]
+    }));
+
+    (verts, idxs)
 }
 
 pub struct State {
@@ -277,10 +272,11 @@ pub struct State {
 
     object_infos: [ObjectData; 100],
 
-    circle_num_verts: usize,
-
     object_buffer: wgpu::Buffer,
+
     vert_buffer: wgpu::Buffer,
+    idx_buffer: wgpu::Buffer,
+    circle_num_idxs: usize,
 
     instant: Instant,
 }
@@ -388,12 +384,18 @@ impl State {
             cache: None,
         });
 
-        let vert_data = create_circle_verts(1.0, 24, 0.5, 0.0, PI * 2.0);
+        let (verts, idxs) = create_circle_verts(1.0, 24, 0.5, 0.0, PI * 2.0);
 
         let vert_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("circle vertex buffer"),
-            contents: cast_slice(&vert_data),
+            contents: cast_slice(&verts),
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        });
+
+        let idx_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("circle index buffer"),
+            contents: cast_slice(&idxs),
+            usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
         });
 
         let object_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -425,9 +427,10 @@ impl State {
             window,
             render_pipeline,
             object_infos,
-            circle_num_verts: vert_data.len(),
             object_buffer,
             vert_buffer,
+            idx_buffer,
+            circle_num_idxs: idxs.len(),
             instant,
         })
     }
@@ -534,7 +537,8 @@ impl State {
             render_pass.set_pipeline(&self.render_pipeline);
             render_pass.set_vertex_buffer(0, self.vert_buffer.slice(..));
             render_pass.set_vertex_buffer(1, self.object_buffer.slice(..));
-            render_pass.draw(0..self.circle_num_verts as u32, 0..NUM_OBJECTS as u32);
+            render_pass.set_index_buffer(self.idx_buffer.slice(..), wgpu::IndexFormat::Uint32);
+            render_pass.draw_indexed(0..self.circle_num_idxs as u32, 0, 0..NUM_OBJECTS as u32);
         }
 
         self.queue.submit([encoder.finish()]);
