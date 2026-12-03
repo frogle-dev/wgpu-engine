@@ -7,6 +7,7 @@ use bytemuck::{Pod, Zeroable, cast_slice};
 
 use rand::RngExt;
 use thiserror::Error;
+use web_sys::js_sys::Atomics::sub;
 use web_time::Instant;
 
 use std::{f32::consts::PI, sync::Arc};
@@ -200,7 +201,7 @@ struct ObjectData {
 }
 
 #[repr(C)]
-#[derive(Copy, Clone, Pod, Zeroable)]
+#[derive(Copy, Clone, Pod, Zeroable, Default)]
 struct Vertex {
     pos: Vec2,
     color: U8Vec4,
@@ -215,8 +216,9 @@ fn create_circle_verts(
 ) -> Vec<Vertex> {
     ////////// TODO: could make this faster by writing directly into a gpu buffer
 
-    let num_verts = subdivisions * 3 * 2;
-    let mut vert_data = Vec::<Vertex>::with_capacity(num_verts as usize);
+    let num_verts = (subdivisions + 1) * 2;
+    let mut verts = Vec::<Vertex>::with_capacity(num_verts as usize);
+    let mut idxs = Vec::<u32>::with_capacity(subdivisions as usize * 3 * 2);
 
     let inner_color = (vec4(1.0, 1.0, 1.0, 1.0) * 255.0).as_u8vec4();
     let outer_color = (vec4(0.1, 0.1, 0.1, 1.0) * 255.0).as_u8vec4();
@@ -225,7 +227,7 @@ fn create_circle_verts(
 
     let (mut s2, mut c2) = start_angle.sin_cos();
 
-    vert_data.extend((0..subdivisions).flat_map(|i| {
+    verts.extend((0..subdivisions).flat_map(|i| {
         let angle2 = start_angle + (i + 1) as f32 * angle_step;
 
         let (s1, c1) = (s2, c2);
@@ -257,7 +259,9 @@ fn create_circle_verts(
         ]
     }));
 
-    vert_data
+    idxs.chunks(6).map(|chunk| 
+
+    verts
 }
 
 pub struct State {
