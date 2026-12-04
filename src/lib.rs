@@ -179,11 +179,6 @@ fn create_circle_verts(
     (verts, idxs)
 }
 
-pub trait Handler: 'static {
-    fn start(&self) {}
-    fn render(&self) {}
-}
-
 pub struct State {
     surface: wgpu::Surface<'static>,
     device: wgpu::Device,
