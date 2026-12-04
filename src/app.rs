@@ -17,11 +17,12 @@ use wasm_bindgen::prelude::*;
 use winit::platform::web::EventLoopExtWebSys;
 
 pub trait Handler: 'static {
+    #[allow(unused)]
     fn start(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) -> Result<(), GpuError> {
         Ok(())
     }
 
-    fn render(&mut self) -> Result<(), GpuError> {
+    fn update(&mut self) -> Result<(), GpuError> {
         Ok(())
     }
 
@@ -85,10 +86,12 @@ impl<H: Handler> ApplicationHandler<State> for App<H> {
         {
             self.state = Some(pollster::block_on(State::new(window)).unwrap());
 
-            self.handler.start(
-                &self.state.as_ref().unwrap().device,
-                &self.state.as_ref().unwrap().queue,
-            );
+            self.handler
+                .start(
+                    &self.state.as_ref().unwrap().device,
+                    &self.state.as_ref().unwrap().queue,
+                )
+                .unwrap();
         }
 
         #[cfg(target_arch = "wasm32")]
@@ -118,10 +121,12 @@ impl<H: Handler> ApplicationHandler<State> for App<H> {
 
         self.state = Some(event);
 
-        self.handler.start(
-            &self.state.as_ref().unwrap().device,
-            &self.state.as_ref().unwrap().queue,
-        );
+        self.handler
+            .start(
+                &self.state.as_ref().unwrap().device,
+                &self.state.as_ref().unwrap().queue,
+            )
+            .unwrap();
     }
 
     fn window_event(
@@ -139,8 +144,9 @@ impl<H: Handler> ApplicationHandler<State> for App<H> {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => state.resize(size.width, size.height),
             WindowEvent::RedrawRequested => {
+                state.update().unwrap();
+                self.handler.update().unwrap();
                 state.render().unwrap();
-                self.handler.render();
             }
             WindowEvent::KeyboardInput {
                 event:

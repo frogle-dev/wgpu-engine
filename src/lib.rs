@@ -273,7 +273,12 @@ impl State {
         }
     }
 
-    // fn update(&mut self) {}
+    pub fn update(&mut self) -> Result<(), GpuError> {
+        // checks for things like a map_on_submit callback finishing
+        self.device.poll(wgpu::PollType::Poll)?;
+
+        Ok(())
+    }
 
     pub fn render(&mut self) -> Result<(), GpuError> {
         self.window.request_redraw();

@@ -1,6 +1,5 @@
 use std::process::ExitCode;
 
-use flume::RecvError::Disconnected;
 use wgpu_engine::{
     app::{Handler, run},
     error::GpuError,
@@ -13,9 +12,7 @@ use bytemuck::cast_slice;
 use wasm_bindgen::prelude::*;
 
 #[derive(Default)]
-struct Game {
-    rx: Option<flume::Receiver<Result<(), wgpu::BufferAsyncError>>>,
-}
+struct Game {}
 
 impl Handler for Game {
     fn start(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) -> Result<(), GpuError> {
@@ -66,11 +63,20 @@ impl Handler for Game {
             label: Some("doubling encoder"),
         });
 
-        let (tx, rx) = flume::bounded(1);
-        self.rx = Some(rx);
-
+        let buf_clone = result_buffer.clone();
         encoder.map_buffer_on_submit(&result_buffer, wgpu::MapMode::Read, .., move |res| {
-            let _ = tx.send(res);
+            res.unwrap();
+
+            let result = {
+                // scope is to drop view after getting the data out of it
+                let view = buf_clone.get_mapped_range(..).unwrap();
+                cast_slice::<u8, f32>(&view).to_vec()
+            };
+
+            log::info!("input: {:?}", input);
+            log::info!("result wow: {:?}", result);
+
+            buf_clone.unmap();
         });
 
         {
@@ -88,41 +94,10 @@ impl Handler for Game {
 
         queue.submit([encoder.finish()]);
 
-        // on native this will block the thread until the buffer mapping finishes and the callback runs
-        // on browser this is a no op since the thread cant be blocked
-        // device.poll(wgpu::PollType::wait_indefinitely())?;
-
-        let result = {
-            // scope is to drop view after getting the data out of it
-            let view = result_buffer.get_mapped_range(..)?;
-            cast_slice::<u8, f32>(&view).to_vec()
-        };
-
-        log::info!("input: {:?}", input);
-        log::info!("result wow: {:?}", result);
-
-        result_buffer.unmap();
-
         Ok(())
     }
 
-    fn render(&mut self) -> Result<(), GpuError> {
-        if let Some(rx) = &mut self.rx {
-            match rx.try_recv() {
-                Ok(map_err) => return Err(map_err),
-                Err(err) => match err {
-                    Disconnected => return Err(err),
-                    _ => {}
-                },
-            }
-            // rx.unwrap().try_recv() {
-            //     Ok(map_err) => map_err,
-            //     Err(err) => match err {
-            //         Disconnected => return err,
-            //     },
-            // };
-        }
-
+    fn update(&mut self) -> Result<(), GpuError> {
         Ok(())
     }
 }
