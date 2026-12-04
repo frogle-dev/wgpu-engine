@@ -16,19 +16,28 @@ use wasm_bindgen::prelude::*;
 #[cfg(target_arch = "wasm32")]
 use winit::platform::web::EventLoopExtWebSys;
 
-pub struct App {
+pub trait Handler: 'static {
+    fn start(&self) {}
+    fn render(&self) {}
+
+    ////////////// TODO: move handle key here
+}
+
+pub struct App<H: Handler> {
     #[cfg(target_arch = "wasm32")]
     proxy: Option<winit::event_loop::EventLoopProxy<State>>,
 
+    handler: H,
     state: Option<State>,
 }
 
-impl App {
-    pub fn new(#[cfg(target_arch = "wasm32")] event_loop: &EventLoop<State>) -> Self {
+impl<H: Handler> App<H> {
+    pub fn new(handler: H, #[cfg(target_arch = "wasm32")] event_loop: &EventLoop<State>) -> Self {
         #[cfg(target_arch = "wasm32")]
         let proxy = Some(event_loop.create_proxy());
 
         Self {
+            handler,
             state: None,
 
             #[cfg(target_arch = "wasm32")]
@@ -44,7 +53,7 @@ impl App {
     }
 }
 
-impl ApplicationHandler<State> for App {
+impl<H: Handler> ApplicationHandler<State> for App<H> {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         #[allow(unused_mut)]
         let mut window_attributes = Window::default_attributes()
@@ -70,6 +79,8 @@ impl ApplicationHandler<State> for App {
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.state = Some(pollster::block_on(State::new(window)).unwrap());
+
+            self.handler.start();
         }
 
         #[cfg(target_arch = "wasm32")]
@@ -98,6 +109,8 @@ impl ApplicationHandler<State> for App {
         }
 
         self.state = Some(event);
+
+        self.handler.start();
     }
 
     fn window_event(
@@ -114,7 +127,10 @@ impl ApplicationHandler<State> for App {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => state.resize(size.width, size.height),
-            WindowEvent::RedrawRequested => state.render().unwrap(),
+            WindowEvent::RedrawRequested => {
+                state.render().unwrap();
+                self.handler.render();
+            }
             WindowEvent::KeyboardInput {
                 event:
                     KeyEvent {
@@ -129,7 +145,7 @@ impl ApplicationHandler<State> for App {
     }
 }
 
-pub fn run() -> Result<(), GpuError> {
+pub fn run(handler: impl Handler) -> Result<(), GpuError> {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let env = env_logger::Env::default().filter_or("RUST_LOG", "info");
@@ -144,24 +160,15 @@ pub fn run() -> Result<(), GpuError> {
     let event_loop = EventLoop::with_user_event().build()?;
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let mut app = App::new();
+        let mut app = App::new(handler);
         event_loop.run_app(&mut app)?;
     }
 
     #[cfg(target_arch = "wasm32")]
     {
-        let app = App::new(&event_loop);
+        let app = App::new(handler, &event_loop);
         event_loop.spawn_app(app);
     }
-
-    Ok(())
-}
-
-#[cfg(target_arch = "wasm32")]
-#[wasm_bindgen(start)]
-pub fn run_web() -> Result<(), wasm_bindgen::JsValue> {
-    console_error_panic_hook::set_once();
-    run().unwrap_throw();
 
     Ok(())
 }

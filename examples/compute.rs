@@ -1,6 +1,18 @@
 use std::process::ExitCode;
 
-use wgpu_engine::app::run;
+use wgpu_engine::app::{Handler, run};
+
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen::prelude::*;
+
+#[derive(Default)]
+struct Game {}
+
+impl Handler for Game {
+    fn start(&self) {}
+
+    fn render(&self) {}
+}
 
 fn report(err: &dyn std::error::Error) {
     eprintln!("error: {err}");
@@ -12,10 +24,23 @@ fn report(err: &dyn std::error::Error) {
 }
 
 fn main() -> ExitCode {
-    if let Err(err) = run() {
+    let game: Game = Game::default();
+
+    if let Err(err) = run(game) {
         report(&err);
         return ExitCode::FAILURE;
     }
 
     ExitCode::SUCCESS
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen(start)]
+pub fn web_start() -> Result<(), wasm_bindgen::JsValue> {
+    let game: Game = Game::default();
+
+    console_error_panic_hook::set_once();
+    run(game).unwrap_throw();
+
+    Ok(())
 }
