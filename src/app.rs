@@ -17,8 +17,13 @@ use wasm_bindgen::prelude::*;
 use winit::platform::web::EventLoopExtWebSys;
 
 pub trait Handler: 'static {
-    fn start(&self) {}
-    fn render(&self) {}
+    fn start(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) -> Result<(), GpuError> {
+        Ok(())
+    }
+
+    fn render(&mut self) -> Result<(), GpuError> {
+        Ok(())
+    }
 
     ////////////// TODO: move handle key here
 }
@@ -80,7 +85,10 @@ impl<H: Handler> ApplicationHandler<State> for App<H> {
         {
             self.state = Some(pollster::block_on(State::new(window)).unwrap());
 
-            self.handler.start();
+            self.handler.start(
+                &self.state.as_ref().unwrap().device,
+                &self.state.as_ref().unwrap().queue,
+            );
         }
 
         #[cfg(target_arch = "wasm32")]
@@ -110,7 +118,10 @@ impl<H: Handler> ApplicationHandler<State> for App<H> {
 
         self.state = Some(event);
 
-        self.handler.start();
+        self.handler.start(
+            &self.state.as_ref().unwrap().device,
+            &self.state.as_ref().unwrap().queue,
+        );
     }
 
     fn window_event(
