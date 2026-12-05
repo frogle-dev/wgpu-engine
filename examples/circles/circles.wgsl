@@ -14,26 +14,8 @@ struct VertexOutput {
     @location(0) color: vec4f,
 };
 
-// @group(0) @binding(0) var<storage, read> datas: array<Data>;
-
-// @group(0) @binding(1) var<storage, read> vert_pos: array<Vertex>;
-
 @vertex 
 fn vs(vert: Vertex, vert_inst: VertexInstanced) -> VertexOutput {
-    let pos = array(
-        vec2f(0.0, 0.5),
-        vec2f(-0.5, -0.5),
-        vec2f(0.5, -0.5)
-    );
-
-    let color = array(
-        vec4f(1, 1, 1, 1),
-        vec4f(0.5, 0.5, 0.5, 1),
-        vec4f(0.25, 0.25, 0.25, 1),
-    );
-
-    // let data = datas[instance_index];
-
     var vs_output: VertexOutput;
     vs_output.position = vec4f(vert.pos * vert_inst.scale + vert_inst.offset, 0.0, 1.0);
     vs_output.color = vert_inst.color * vert.color;
