@@ -137,12 +137,12 @@ impl<H: Handler> ApplicationHandler<State> for App<H> {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => state.resize(size.width, size.height),
             WindowEvent::RedrawRequested => {
-                self.handler.as_mut().unwrap().update().unwrap();
                 state.update().unwrap();
+                self.handler.as_mut().unwrap().update().unwrap();
 
                 let output = match state.setup_frame().unwrap() {
                     Some(surface_tex) => surface_tex,
-                    None => return,
+                    None => return, // skip frame
                 };
 
                 self.handler.as_mut().unwrap().render(state).unwrap();

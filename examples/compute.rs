@@ -1,5 +1,7 @@
 use std::process::ExitCode;
 
+use web_time::Instant;
+
 use wgpu_engine::{
     app::{Handler, run},
     error::GpuError,
@@ -35,12 +37,16 @@ impl Handler for Game {
                     cache: None,
                 });
 
-        let input = [1.0_f32, 3.0, 5.0, 32.0, 1000.0, 71.0, 99.0, 55.321];
+        let input = (0..10_000)
+            .map(|i| (i as f32).sin() * 1000.0)
+            .collect::<Vec<f32>>();
+
+        log::info!("input: {:?}", input);
 
         let work_buffer = state.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("work buffer"),
             mapped_at_creation: false,
-            size: size_of_val(&input) as u64,
+            size: size_of_val(input.as_slice()) as u64,
             usage: wgpu::BufferUsages::STORAGE
                 | wgpu::BufferUsages::COPY_SRC
                 | wgpu::BufferUsages::COPY_DST,
@@ -49,7 +55,7 @@ impl Handler for Game {
         let result_buffer = state.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("work result buffer"),
             mapped_at_creation: false,
-            size: size_of_val(&input) as u64,
+            size: size_of_val(input.as_slice()) as u64,
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
         });
 
@@ -70,6 +76,8 @@ impl Handler for Game {
                 label: Some("doubling encoder"),
             });
 
+        let instant = Instant::now();
+
         let buf_clone = result_buffer.clone();
         encoder.map_buffer_on_submit(&result_buffer, wgpu::MapMode::Read, .., move |res| {
             res.unwrap();
@@ -80,8 +88,9 @@ impl Handler for Game {
                 cast_slice::<u8, f32>(&view).to_vec()
             };
 
-            log::info!("input: {:?}", input);
             log::info!("result wow: {:?}", result);
+
+            log::info!("elapsed: {}", instant.elapsed().as_secs_f64());
 
             buf_clone.unmap();
         });
