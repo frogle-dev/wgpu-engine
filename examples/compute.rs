@@ -96,10 +96,6 @@ impl Handler for Game {
 
         Ok(())
     }
-
-    fn update(&mut self) -> Result<(), GpuError> {
-        Ok(())
-    }
 }
 
 fn report(err: &dyn std::error::Error) {

@@ -26,6 +26,10 @@ pub trait Handler: 'static {
         Ok(())
     }
 
+    fn render(&mut self) -> Result<(), GpuError> {
+        Ok(())
+    }
+
     ////////////// TODO: move handle key here
 }
 
@@ -147,6 +151,7 @@ impl<H: Handler> ApplicationHandler<State> for App<H> {
                 state.update().unwrap();
                 self.handler.update().unwrap();
                 state.render().unwrap();
+                self.handler.render().unwrap();
             }
             WindowEvent::KeyboardInput {
                 event:
