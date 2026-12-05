@@ -5,7 +5,6 @@ use wgpu::util::DeviceExt;
 use wgpu_engine::{
     app::{Handler, run},
     error::GpuError,
-    gpu_util,
 };
 
 use rand::RngExt;
@@ -89,83 +88,90 @@ fn create_circle_verts(
 }
 
 struct Game {
+    render_pipeline: wgpu::RenderPipeline,
+    vert_buffer: wgpu::Buffer,
+    idx_buffer: wgpu::Buffer,
+    circle_num_idxs: u32,
+    object_buffer: wgpu::Buffer,
+    object_infos: [ObjectData; NUM_OBJECTS],
     instant: Instant,
 }
 
-impl Game {
-    fn new() -> Self {
-        Self {
-            instant: Instant::now(),
-        }
-    }
-}
-
 impl Handler for Game {
-    fn start(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) -> Result<(), GpuError> {
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Hardcoded red triangle shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/triangle.wgsl").into()),
-        });
+    fn start(state: &wgpu_engine::State) -> Result<Self, GpuError> {
+        let shader = state
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("Hardcoded red triangle shader"),
+                source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/triangle.wgsl").into()),
+            });
 
-        let render_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Hardcoded red triangle render pipeline"),
-            layout: None,
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: None, // None: must be one vertex entry point
-                compilation_options: Default::default(),
-                buffers: &[
-                    Some(wgpu::VertexBufferLayout {
-                        array_stride: size_of::<Vertex>() as u64,
-                        step_mode: wgpu::VertexStepMode::Vertex,
-                        attributes: &wgpu::vertex_attr_array![
-                            0 => Float32x2, // pos
-                            1 => Unorm8x4,  // color
+        let render_pipeline =
+            state
+                .device
+                .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some("Hardcoded red triangle render pipeline"),
+                    layout: None,
+                    vertex: wgpu::VertexState {
+                        module: &shader,
+                        entry_point: None, // None: must be one vertex entry point
+                        compilation_options: Default::default(),
+                        buffers: &[
+                            Some(wgpu::VertexBufferLayout {
+                                array_stride: size_of::<Vertex>() as u64,
+                                step_mode: wgpu::VertexStepMode::Vertex,
+                                attributes: &wgpu::vertex_attr_array![
+                                    0 => Float32x2, // pos
+                                    1 => Unorm8x4,  // color
+                                ],
+                            }),
+                            Some(wgpu::VertexBufferLayout {
+                                array_stride: size_of::<ObjectData>() as u64,
+                                step_mode: wgpu::VertexStepMode::Instance,
+                                attributes: &wgpu::vertex_attr_array![
+                                    2 => Unorm8x4, // color
+                                    3 => Float32x2, // scale
+                                    4 => Float32x2, // offset
+                                ],
+                            }),
                         ],
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &shader,
+                        entry_point: None, // same here
+                        compilation_options: Default::default(),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: state.surface_format,
+                            blend: None,
+                            write_mask: Default::default(),
+                        })],
                     }),
-                    Some(wgpu::VertexBufferLayout {
-                        array_stride: size_of::<ObjectData>() as u64,
-                        step_mode: wgpu::VertexStepMode::Instance,
-                        attributes: &wgpu::vertex_attr_array![
-                            2 => Unorm8x4, // color
-                            3 => Float32x2, // scale
-                            4 => Float32x2, // offset
-                        ],
-                    }),
-                ],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: None, // same here
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: surface_format,
-                    blend: None,
-                    write_mask: Default::default(),
-                })],
-            }),
-            primitive: Default::default(),
-            depth_stencil: None,
-            multisample: Default::default(),
-            multiview_mask: None,
-            cache: None,
-        });
+                    primitive: Default::default(),
+                    depth_stencil: None,
+                    multisample: Default::default(),
+                    multiview_mask: None,
+                    cache: None,
+                });
 
         let (verts, idxs) = create_circle_verts(0.5, 24, 0.25, 0.0, PI * 2.0);
 
-        let vert_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("circle vertex buffer"),
-            contents: cast_slice(&verts),
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-        });
+        let vert_buffer = state
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("circle vertex buffer"),
+                contents: cast_slice(&verts),
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            });
 
-        let idx_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("circle index buffer"),
-            contents: cast_slice(&idxs),
-            usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
-        });
+        let idx_buffer = state
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("circle index buffer"),
+                contents: cast_slice(&idxs),
+                usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+            });
 
-        let object_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        let object_buffer = state.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("storage buffer for objs"),
             mapped_at_creation: false,
             size: size_of::<ObjectData>() as u64 * NUM_OBJECTS as u64,
@@ -175,37 +181,24 @@ impl Handler for Game {
         let mut rng = rand::rng();
         let mut r = || rng.random_range(-1.0..1.0);
 
-        let object_infos: [ObjectData; NUM_OBJECTS] = std::array::from_fn(|_| ObjectData {
+        let object_infos = std::array::from_fn(|_| ObjectData {
             color: (vec4(r(), r(), r(), 1.0) * 255.0).as_u8vec4(),
             scale: vec2(r(), r()),
             offset: vec2(r(), r()),
         });
 
-        Ok(())
+        Ok(Self {
+            render_pipeline,
+            vert_buffer,
+            idx_buffer,
+            circle_num_idxs: idxs.len() as u32,
+            object_buffer,
+            object_infos,
+            instant: Instant::now(),
+        })
     }
 
-    fn render(&mut self) -> Result<(), GpuError> {
-        let output = match self.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(surface_tex)
-            | wgpu::CurrentSurfaceTexture::Suboptimal(surface_tex) => surface_tex,
-
-            wgpu::CurrentSurfaceTexture::Timeout
-            | wgpu::CurrentSurfaceTexture::Occluded
-            | wgpu::CurrentSurfaceTexture::Validation => {
-                // skip frame
-                return Ok(());
-            }
-
-            wgpu::CurrentSurfaceTexture::Outdated => {
-                self.surface.configure(&self.device, &self.config);
-                return Ok(());
-            }
-
-            wgpu::CurrentSurfaceTexture::Lost => {
-                return Err(GpuError::LostDevice);
-            }
-        };
-
+    fn render(&mut self, state: &mut wgpu_engine::State) -> Result<(), GpuError> {
         let clear_color = wgpu::Color {
             r: 0.5,
             g: 0.4,
@@ -216,9 +209,7 @@ impl Handler for Game {
         let render_pass_desc = wgpu::RenderPassDescriptor {
             label: Some("Basic render pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &output
-                    .texture
-                    .create_view(&wgpu::TextureViewDescriptor::default()),
+                view: state.surface_view.as_ref().unwrap(),
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
@@ -248,10 +239,11 @@ impl Handler for Game {
             }
         });
 
-        self.queue
+        state
+            .queue
             .write_buffer(&self.object_buffer, 0, cast_slice(&object_draw_infos));
 
-        let mut encoder = self
+        let mut encoder = state
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("Render encoder"),
@@ -263,11 +255,12 @@ impl Handler for Game {
             render_pass.set_vertex_buffer(0, self.vert_buffer.slice(..));
             render_pass.set_vertex_buffer(1, self.object_buffer.slice(..));
             render_pass.set_index_buffer(self.idx_buffer.slice(..), wgpu::IndexFormat::Uint32);
-            render_pass.draw_indexed(0..self.circle_num_idxs as u32, 0, 0..NUM_OBJECTS as u32);
+            render_pass.draw_indexed(0..self.circle_num_idxs, 0, 0..NUM_OBJECTS as u32);
         }
 
-        self.queue.submit([encoder.finish()]);
-        self.queue.present(output);
+        state.queue.submit([encoder.finish()]);
+
+        Ok(())
     }
 }
 
@@ -281,9 +274,7 @@ fn report(err: &dyn std::error::Error) {
 }
 
 fn main() -> ExitCode {
-    let game: Game = Game::new();
-
-    if let Err(err) = run(game) {
+    if let Err(err) = run::<Game>() {
         report(&err);
         return ExitCode::FAILURE;
     }
@@ -294,10 +285,8 @@ fn main() -> ExitCode {
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen(start)]
 pub fn web_start() -> Result<(), wasm_bindgen::JsValue> {
-    let game: Game = Game::new();
-
     console_error_panic_hook::set_once();
-    run(game).unwrap_throw();
+    run::<Game>().unwrap_throw();
 
     Ok(())
 }

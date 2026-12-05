@@ -15,24 +15,29 @@ use wasm_bindgen::prelude::*;
 struct Game {}
 
 impl Handler for Game {
-    fn start(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) -> Result<(), GpuError> {
-        let compute = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Doubling compute shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/comp.wgsl").into()),
-        });
+    fn start(state: &wgpu_engine::State) -> Result<Self, GpuError> {
+        let compute = state
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("Doubling compute shader"),
+                source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/comp.wgsl").into()),
+            });
 
-        let compute_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("Doubling compute pipeline"),
-            layout: None,
-            module: &compute,
-            entry_point: None,
-            compilation_options: Default::default(),
-            cache: None,
-        });
+        let compute_pipeline =
+            state
+                .device
+                .create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                    label: Some("Doubling compute pipeline"),
+                    layout: None,
+                    module: &compute,
+                    entry_point: None,
+                    compilation_options: Default::default(),
+                    cache: None,
+                });
 
         let input = [1.0_f32, 3.0, 5.0, 32.0, 1000.0, 71.0, 99.0, 55.321];
 
-        let work_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        let work_buffer = state.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("work buffer"),
             mapped_at_creation: false,
             size: size_of_val(&input) as u64,
@@ -41,16 +46,16 @@ impl Handler for Game {
                 | wgpu::BufferUsages::COPY_DST,
         });
 
-        let result_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        let result_buffer = state.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("work result buffer"),
             mapped_at_creation: false,
             size: size_of_val(&input) as u64,
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
         });
 
-        gpu_util::storage_upload(queue, &work_buffer, &input)?;
+        gpu_util::storage_upload(&state.queue, &work_buffer, &input)?;
 
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        let bind_group = state.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("work buffer bind group"),
             layout: &compute_pipeline.get_bind_group_layout(0),
             entries: &[wgpu::BindGroupEntry {
@@ -59,9 +64,11 @@ impl Handler for Game {
             }],
         });
 
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("doubling encoder"),
-        });
+        let mut encoder = state
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("doubling encoder"),
+            });
 
         let buf_clone = result_buffer.clone();
         encoder.map_buffer_on_submit(&result_buffer, wgpu::MapMode::Read, .., move |res| {
@@ -92,9 +99,9 @@ impl Handler for Game {
 
         encoder.copy_buffer_to_buffer(&work_buffer, 0, &result_buffer, 0, result_buffer.size());
 
-        queue.submit([encoder.finish()]);
+        state.queue.submit([encoder.finish()]);
 
-        Ok(())
+        Ok(Self {})
     }
 }
 
@@ -108,9 +115,7 @@ fn report(err: &dyn std::error::Error) {
 }
 
 fn main() -> ExitCode {
-    let game: Game = Game::default();
-
-    if let Err(err) = run(game) {
+    if let Err(err) = run::<Game>() {
         report(&err);
         return ExitCode::FAILURE;
     }
@@ -121,10 +126,8 @@ fn main() -> ExitCode {
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen(start)]
 pub fn web_start() -> Result<(), wasm_bindgen::JsValue> {
-    let game: Game = Game::default();
-
     console_error_panic_hook::set_once();
-    run(game).unwrap_throw();
+    run::<Game>().unwrap_throw();
 
     Ok(())
 }

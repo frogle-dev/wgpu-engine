@@ -11,9 +11,11 @@ use std::sync::Arc;
 use winit::window::Window;
 
 pub struct State {
-    surface: wgpu::Surface<'static>,
-    device: wgpu::Device,
-    queue: wgpu::Queue,
+    pub surface: wgpu::Surface<'static>,
+    pub surface_format: wgpu::TextureFormat,
+    pub surface_view: Option<wgpu::TextureView>,
+    pub device: wgpu::Device,
+    pub queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
     is_surface_configured: bool,
 
@@ -76,6 +78,8 @@ impl State {
 
         Ok(Self {
             surface,
+            surface_format,
+            surface_view: None,
             device,
             queue,
             config,
@@ -100,13 +104,44 @@ impl State {
         Ok(())
     }
 
-    pub fn render(&mut self) -> Result<(), GpuError> {
+    /// a return value of Ok(None) means the frame should be skipped
+    pub fn setup_frame(&mut self) -> Result<Option<wgpu::SurfaceTexture>, GpuError> {
         self.window.request_redraw();
 
         if !self.is_surface_configured {
-            return Ok(());
+            return Ok(None);
         }
 
-        Ok(())
+        let output = match self.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(surface_tex)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(surface_tex) => surface_tex,
+
+            wgpu::CurrentSurfaceTexture::Timeout
+            | wgpu::CurrentSurfaceTexture::Occluded
+            | wgpu::CurrentSurfaceTexture::Validation => {
+                return Ok(None);
+            }
+
+            wgpu::CurrentSurfaceTexture::Outdated => {
+                self.surface.configure(&self.device, &self.config);
+                return Ok(None);
+            }
+
+            wgpu::CurrentSurfaceTexture::Lost => {
+                return Err(GpuError::LostDevice);
+            }
+        };
+
+        self.surface_view = Some(
+            output
+                .texture
+                .create_view(&wgpu::TextureViewDescriptor::default()),
+        );
+
+        Ok(Some(output))
+    }
+
+    pub fn present_frame(&self, output: wgpu::SurfaceTexture) {
+        self.queue.present(output);
     }
 }

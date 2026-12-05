@@ -16,17 +16,16 @@ use wasm_bindgen::prelude::*;
 #[cfg(target_arch = "wasm32")]
 use winit::platform::web::EventLoopExtWebSys;
 
-pub trait Handler: 'static {
+pub trait Handler: 'static + Sized {
     #[allow(unused)]
-    fn start(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) -> Result<(), GpuError> {
-        Ok(())
-    }
+    fn start(state: &State) -> Result<Self, GpuError>;
 
     fn update(&mut self) -> Result<(), GpuError> {
         Ok(())
     }
 
-    fn render(&mut self) -> Result<(), GpuError> {
+    #[allow(unused)]
+    fn render(&mut self, state: &mut State) -> Result<(), GpuError> {
         Ok(())
     }
 
@@ -37,18 +36,18 @@ pub struct App<H: Handler> {
     #[cfg(target_arch = "wasm32")]
     proxy: Option<winit::event_loop::EventLoopProxy<State>>,
 
-    handler: H,
+    handler: Option<H>,
     state: Option<State>,
 }
 
 impl<H: Handler> App<H> {
-    pub fn new(handler: H, #[cfg(target_arch = "wasm32")] event_loop: &EventLoop<State>) -> Self {
+    pub fn new(#[cfg(target_arch = "wasm32")] event_loop: &EventLoop<State>) -> Self {
         #[cfg(target_arch = "wasm32")]
         let proxy = Some(event_loop.create_proxy());
 
         Self {
-            handler,
             state: None,
+            handler: None,
 
             #[cfg(target_arch = "wasm32")]
             proxy,
@@ -90,12 +89,7 @@ impl<H: Handler> ApplicationHandler<State> for App<H> {
         {
             self.state = Some(pollster::block_on(State::new(window)).unwrap());
 
-            self.handler
-                .start(
-                    &self.state.as_ref().unwrap().device,
-                    &self.state.as_ref().unwrap().queue,
-                )
-                .unwrap();
+            self.handler = Some(H::start(self.state.as_ref().unwrap()).unwrap());
         }
 
         #[cfg(target_arch = "wasm32")]
@@ -125,12 +119,7 @@ impl<H: Handler> ApplicationHandler<State> for App<H> {
 
         self.state = Some(event);
 
-        self.handler
-            .start(
-                &self.state.as_ref().unwrap().device,
-                &self.state.as_ref().unwrap().queue,
-            )
-            .unwrap();
+        self.handler = Some(H::start(self.state.as_ref().unwrap()).unwrap());
     }
 
     fn window_event(
@@ -148,10 +137,12 @@ impl<H: Handler> ApplicationHandler<State> for App<H> {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => state.resize(size.width, size.height),
             WindowEvent::RedrawRequested => {
+                self.handler.as_mut().unwrap().update().unwrap();
                 state.update().unwrap();
-                self.handler.update().unwrap();
-                state.render().unwrap();
-                self.handler.render().unwrap();
+
+                let output = state.setup_frame().unwrap().unwrap();
+                self.handler.as_mut().unwrap().render(state).unwrap();
+                state.present_frame(output);
             }
             WindowEvent::KeyboardInput {
                 event:
@@ -167,7 +158,7 @@ impl<H: Handler> ApplicationHandler<State> for App<H> {
     }
 }
 
-pub fn run(handler: impl Handler) -> Result<(), GpuError> {
+pub fn run<H: Handler>() -> Result<(), GpuError> {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let env = env_logger::Env::default().filter_or("RUST_LOG", "info");
@@ -182,13 +173,13 @@ pub fn run(handler: impl Handler) -> Result<(), GpuError> {
     let event_loop = EventLoop::with_user_event().build()?;
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let mut app = App::new(handler);
+        let mut app = App::<H>::new();
         event_loop.run_app(&mut app)?;
     }
 
     #[cfg(target_arch = "wasm32")]
     {
-        let app = App::new(handler, &event_loop);
+        let app = App::<H>::new(&event_loop);
         event_loop.spawn_app(app);
     }
 
