@@ -1,8 +1,9 @@
 build example:
     cargo build --example {{example}}
 
-build-web:
-    wasm-pack build --target web
+build-web example:
+    CARGO_PROFILE_RELEASE_STRIP=false cargo build --example {{example}} --target wasm32-unknown-unknown --release
+    wasm-bindgen --out-dir examples/{{example}}/js target/wasm32-unknown-unknown/release/examples/{{example}}.wasm --target web
 
 run example:
     cargo run --example {{example}}
@@ -10,5 +11,6 @@ run example:
 run-log example:
     RUST_LOG=wgpu_hal=debug cargo run --example {{example}}
 
-local-host:
-    python3 -m http.server 8080   
+local-host example:
+    python3 -m http.server -d ./examples/{{example}} 8080   
+

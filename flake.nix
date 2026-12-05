@@ -39,8 +39,9 @@
         devShells.default = pkgs.mkShell {
           nativeBuildInputs = with pkgs; [
             toolchain
-            wasm-pack
             wgsl-analyzer
+
+            wasm-bindgen-cli
 
             python3
 

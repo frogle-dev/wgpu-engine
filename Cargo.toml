@@ -8,6 +8,7 @@ crate-type = ["cdylib", "rlib"]
 
 [profile.release]
 strip = true
+lto = "thin"
 
 [dependencies]
 bytemuck = { version = "1.25.2", features = ["derive"] }

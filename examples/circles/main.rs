@@ -103,7 +103,9 @@ impl Handler for Game {
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Hardcoded red triangle shader"),
-                source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/triangle.wgsl").into()),
+                source: wgpu::ShaderSource::Wgsl(
+                    include_str!("../../shaders/triangle.wgsl").into(),
+                ),
             });
 
         let render_pipeline =
