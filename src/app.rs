@@ -140,7 +140,11 @@ impl<H: Handler> ApplicationHandler<State> for App<H> {
                 self.handler.as_mut().unwrap().update().unwrap();
                 state.update().unwrap();
 
-                let output = state.setup_frame().unwrap().unwrap();
+                let output = match state.setup_frame().unwrap() {
+                    Some(surface_tex) => surface_tex,
+                    None => return,
+                };
+
                 self.handler.as_mut().unwrap().render(state).unwrap();
                 state.present_frame(output);
             }
