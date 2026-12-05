@@ -103,9 +103,7 @@ impl Handler for Game {
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Hardcoded red triangle shader"),
-                source: wgpu::ShaderSource::Wgsl(
-                    include_str!("../../shaders/triangle.wgsl").into(),
-                ),
+                source: wgpu::ShaderSource::Wgsl(include_str!("./circles.wgsl").into()),
             });
 
         let render_pipeline =
@@ -140,7 +138,7 @@ impl Handler for Game {
                     },
                     fragment: Some(wgpu::FragmentState {
                         module: &shader,
-                        entry_point: None, // same here
+                        entry_point: None,
                         compilation_options: Default::default(),
                         targets: &[Some(wgpu::ColorTargetState {
                             format: state.surface_format,

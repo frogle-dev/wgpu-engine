@@ -22,7 +22,7 @@ impl Handler for Game {
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Doubling compute shader"),
-                source: wgpu::ShaderSource::Wgsl(include_str!("../../shaders/comp.wgsl").into()),
+                source: wgpu::ShaderSource::Wgsl(include_str!("./comp.wgsl").into()),
             });
 
         let compute_pipeline =
