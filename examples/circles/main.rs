@@ -102,7 +102,7 @@ impl Handler for Game {
         let shader = state
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("Hardcoded red triangle shader"),
+                label: Some("Circles shader"),
                 source: wgpu::ShaderSource::Wgsl(include_str!("./circles.wgsl").into()),
             });
 

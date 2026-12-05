@@ -10,91 +10,16 @@ use wgpu_engine::{
 use rand::RngExt;
 use web_time::Instant;
 
-use glam::{U8Vec4, Vec2, vec2, vec4};
-
-use bytemuck::{Pod, Zeroable, cast_slice};
+// use glam::{U8Vec4, Vec2, vec2, vec4};
+//
+use bytemuck::{cast_slice};
 
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::*;
 
-const NUM_OBJECTS: usize = 100;
-
-#[repr(C)]
-#[derive(Copy, Clone, Pod, Zeroable)]
-struct ObjectData {
-    color: U8Vec4,
-    scale: Vec2,
-    offset: Vec2,
-}
-
-#[repr(C)]
-#[derive(Copy, Clone, Pod, Zeroable, Default)]
-struct Vertex {
-    pos: Vec2,
-    color: U8Vec4,
-}
-
-fn create_circle_verts(
-    radius: f32,
-    subdivisions: u32,
-    inner_radius: f32,
-    start_angle: f32,
-    end_angle: f32,
-) -> (Vec<Vertex>, Vec<u32>) {
-    ////////// TODO: could make this faster by writing directly into a gpu buffer
-
-    let num_verts = (subdivisions + 1) * 2;
-    let mut verts = Vec::<Vertex>::with_capacity(num_verts as usize);
-    let mut idxs = Vec::<u32>::with_capacity(subdivisions as usize * 3 * 2);
-
-    let inner_color = (vec4(1.0, 1.0, 1.0, 1.0) * 255.0).as_u8vec4();
-    let outer_color = (vec4(0.1, 0.1, 0.1, 1.0) * 255.0).as_u8vec4();
-
-    let angle_step = (end_angle - start_angle) / subdivisions as f32;
-
-    verts.extend((0..=subdivisions).flat_map(|i| {
-        let angle = start_angle + i as f32 * angle_step;
-
-        let (s, c) = angle.sin_cos();
-
-        [
-            Vertex {
-                pos: vec2(c * radius, s * radius),
-                color: outer_color,
-            },
-            Vertex {
-                pos: vec2(c * inner_radius, s * inner_radius),
-                color: inner_color,
-            },
-        ]
-    }));
-
-    idxs.extend((0..subdivisions).flat_map(|i| {
-        let offset = i * 2;
-
-        [
-            // 1st triangle
-            offset + 0,
-            offset + 1,
-            offset + 2,
-            // 2nd triangle
-            offset + 2,
-            offset + 1,
-            offset + 3,
-        ]
-    }));
-
-    (verts, idxs)
-}
-
 struct Game {
     render_pipeline: wgpu::RenderPipeline,
-    vert_buffer: wgpu::Buffer,
-    idx_buffer: wgpu::Buffer,
-    circle_num_idxs: u32,
-    object_buffer: wgpu::Buffer,
-    object_infos: [ObjectData; NUM_OBJECTS],
-    instant: Instant,
+    bind_group: wgpu::BindGroup,
 }
 
 impl Handler for Game {
@@ -102,10 +27,8 @@ impl Handler for Game {
         let shader = state
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("Hardcoded red triangle shader"),
-                source: wgpu::ShaderSource::Wgsl(
-                    include_str!("../../shaders/triangle.wgsl").into(),
-                ),
+                label: Some("Textures shader"),
+                source: wgpu::ShaderSource::Wgsl(include_str!("./textures.wgsl").into()),
             });
 
         let render_pipeline =
@@ -118,25 +41,7 @@ impl Handler for Game {
                         module: &shader,
                         entry_point: None, // None: must be one vertex entry point
                         compilation_options: Default::default(),
-                        buffers: &[
-                            Some(wgpu::VertexBufferLayout {
-                                array_stride: size_of::<Vertex>() as u64,
-                                step_mode: wgpu::VertexStepMode::Vertex,
-                                attributes: &wgpu::vertex_attr_array![
-                                    0 => Float32x2, // pos
-                                    1 => Unorm8x4,  // color
-                                ],
-                            }),
-                            Some(wgpu::VertexBufferLayout {
-                                array_stride: size_of::<ObjectData>() as u64,
-                                step_mode: wgpu::VertexStepMode::Instance,
-                                attributes: &wgpu::vertex_attr_array![
-                                    2 => Unorm8x4, // color
-                                    3 => Float32x2, // scale
-                                    4 => Float32x2, // offset
-                                ],
-                            }),
-                        ],
+                        buffers: &[],
                     },
                     fragment: Some(wgpu::FragmentState {
                         module: &shader,
@@ -155,48 +60,67 @@ impl Handler for Game {
                     cache: None,
                 });
 
-        let (verts, idxs) = create_circle_verts(0.5, 24, 0.25, 0.0, PI * 2.0);
+        const TEX_WIDTH: usize = 5;
+        const TEX_HEIGHT: usize = 7;
 
-        let vert_buffer = state
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("circle vertex buffer"),
-                contents: cast_slice(&verts),
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-            });
+        let r = [255_u8, 0, 0, 255];
+        let y = [255_u8, 255, 0, 255];
+        let b = [0_u8, 0, 255, 255];
 
-        let idx_buffer = state
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("circle index buffer"),
-                contents: cast_slice(&idxs),
-                usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
-            });
+        #[rustfmt::skip]
+        let tex_data: [_; TEX_WIDTH * TEX_HEIGHT] = [
+            b, r, r, r, r, 
+            r, y, y, y, r,
+            r, y, r, r, r,
+            r, y, y, r, r,
+            r, y, r, r, r,
+            r, y, r, r, r,
+            r, r, r, r, r,
+        ];
 
-        let object_buffer = state.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("storage buffer for objs"),
-            mapped_at_creation: false,
-            size: size_of::<ObjectData>() as u64 * NUM_OBJECTS as u64,
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        let extent = wgpu::Extent3d {
+                width: TEX_WIDTH as u32,
+                height: TEX_HEIGHT as u32,
+                depth_or_array_layers: 1,
+            };
+
+        let texture = state.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("simple tex"),
+            dimension: wgpu::TextureDimension::D2,
+            size: extent,
+            mip_level_count: 1,
+            sample_count: 1,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            view_formats: &[],
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         });
 
-        let mut rng = rand::rng();
-        let mut r = || rng.random_range(-1.0..1.0);
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
 
-        let object_infos = std::array::from_fn(|_| ObjectData {
-            color: (vec4(r(), r(), r(), 1.0) * 255.0).as_u8vec4(),
-            scale: vec2(r(), r()),
-            offset: vec2(r(), r()),
+        state.queue.write_texture(texture.as_image_copy(), bytemuck::cast_slice(&tex_data), wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(TEX_WIDTH as u32 * 4),
+            rows_per_image: None,
+        }, extent);
+
+        let sampler = state.device.create_sampler(&wgpu::SamplerDescriptor::default());
+
+        let bind_group = state.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Textures bind group"),
+            layout: &render_pipeline.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0, resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1, resource: wgpu::BindingResource::TextureView(&view),
+                },
+            ],
         });
 
         Ok(Self {
             render_pipeline,
-            vert_buffer,
-            idx_buffer,
-            circle_num_idxs: idxs.len() as u32,
-            object_buffer,
-            object_infos,
-            instant: Instant::now(),
+            bind_group,
         })
     }
 
@@ -225,26 +149,6 @@ impl Handler for Game {
             multiview_mask: None,
         };
 
-        let object_draw_infos = self.object_infos.each_ref().map(|o| {
-            let t = self.instant.elapsed().as_secs_f32();
-
-            ObjectData {
-                scale: o.scale * vec2((t + o.scale.x).sin(), (t + o.scale.y).cos()),
-                offset: o.offset * vec2((t + o.scale.x).tan(), (t + o.scale.y).tan()),
-                color: (vec4(
-                    (t + o.color.x as f32).sin().abs(),
-                    (t + o.color.y as f32).cos().abs(),
-                    (t + o.color.z as f32).tan().abs(),
-                    1.0,
-                ) * 255.0)
-                    .as_u8vec4(),
-            }
-        });
-
-        state
-            .queue
-            .write_buffer(&self.object_buffer, 0, cast_slice(&object_draw_infos));
-
         let mut encoder = state
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -254,10 +158,8 @@ impl Handler for Game {
         {
             let mut render_pass = encoder.begin_render_pass(&render_pass_desc);
             render_pass.set_pipeline(&self.render_pipeline);
-            render_pass.set_vertex_buffer(0, self.vert_buffer.slice(..));
-            render_pass.set_vertex_buffer(1, self.object_buffer.slice(..));
-            render_pass.set_index_buffer(self.idx_buffer.slice(..), wgpu::IndexFormat::Uint32);
-            render_pass.draw_indexed(0..self.circle_num_idxs, 0, 0..NUM_OBJECTS as u32);
+            render_pass.set_bind_group(0, &self.bind_group, &[]);
+            render_pass.draw(0..6, 0..1);
         }
 
         state.queue.submit([encoder.finish()]);
