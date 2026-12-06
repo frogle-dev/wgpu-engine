@@ -167,7 +167,7 @@ impl State {
 
     pub fn present_frame(&mut self, output: wgpu::SurfaceTexture) {
         let raw_input = self.ui_state.take_egui_input(&self.window);
-        let ui_output = self.ui_ctx.run_pass(raw_input, |ctx| {
+        let mut ui_output = self.ui_ctx.run_pass(raw_input, |ctx| {
             egui::Window::new("Debug").show(ctx, |ui| {
                 ui.label("abcdefg");
 
@@ -193,9 +193,11 @@ impl State {
             pixels_per_point: ui_output.pixels_per_point,
         };
 
-        for (id, delta) in &ui_output.textures_delta.set {
+        let mut textures_delta = std::mem::take(&mut ui_output.textures_delta);
+
+        for (id, delta) in textures_delta.set.drain() {
             self.ui_renderer
-                .update_texture(&self.device, &self.queue, *id, &delta[0]);
+                .update_texture(&self.device, &self.queue, id, &delta[0]);
         }
 
         self.ui_renderer.update_buffers(
@@ -226,8 +228,8 @@ impl State {
             self.ui_renderer.render(&mut pass, &paint_jobs, &screen);
         }
 
-        for id in &ui_output.textures_delta.free {
-            self.ui_renderer.free_texture(id);
+        for id in textures_delta.free.drain() {
+            self.ui_renderer.free_texture(&id);
         }
 
         self.queue.submit([encoder.finish()]);

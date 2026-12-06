@@ -130,10 +130,14 @@ impl<H: Handler> ApplicationHandler<State> for App<H> {
         _window_id: winit::window::WindowId,
         event: WindowEvent,
     ) {
-        let state = match &mut self.state {
-            Some(canvas) => canvas,
-            None => return,
+        let Some(state) = &mut self.state else {
+            return;
         };
+
+        let response = state.ui_state.on_window_event(&state.window, &event);
+        if response.repaint {
+            state.window.request_redraw();
+        }
 
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
@@ -142,15 +146,12 @@ impl<H: Handler> ApplicationHandler<State> for App<H> {
                 state.update().unwrap();
                 self.handler.as_mut().unwrap().update().unwrap();
 
-                let output = match state.setup_frame().unwrap() {
-                    Some(surface_tex) => surface_tex,
-                    None => return, // skip frame
+                let Some(output) = state.setup_frame().unwrap() else {
+                    return;
                 };
 
                 self.handler.as_mut().unwrap().render(state).unwrap();
                 state.present_frame(output);
-
-                let input = egui::RawInput::default();
             }
             WindowEvent::KeyboardInput {
                 event:
