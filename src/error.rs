@@ -20,9 +20,6 @@ pub enum GpuError {
     #[error("device poll failed")]
     Poll(#[from] wgpu::PollError),
 
-    #[error("buffer map callback never reported back")]
-    CallbackDropped(#[from] flume::RecvError),
-
     #[error("failed starting winit event loop")]
     EventLoop(#[from] winit::error::EventLoopError),
 
