@@ -16,7 +16,6 @@ encase = "0.13.0"
 glam = { version = "0.34.3", features = ["encase-013", "bytemuck"] }
 env_logger = "0.11.12"
 log = "0.4.35"
-pollster = "1.0.3"
 thiserror = "2.0.21"
 rand = "0.10.4"
 web-time = "1.1.0"
@@ -27,13 +26,13 @@ egui = { version = "0.38.0", features = ["default_fonts"] }
 egui-wgpu = "0.38.0"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+pollster = "1.0.3"
 egui-winit = "0.38.0"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 console_error_panic_hook = "0.1.7"
 console_log = "1.1.0"
 
-wgpu = "30.0.2"
 # on web, wayland, x11, and clipboard features not needed
 egui-winit = { version = "0.38.0", default-features = false, features = ["bytemuck", "links"] }
 

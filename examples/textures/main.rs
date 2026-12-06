@@ -1,18 +1,9 @@
-use std::{f32::consts::PI, process::ExitCode};
-
-use wgpu::util::DeviceExt;
+use std::{process::ExitCode};
 
 use wgpu_engine::{
     app::{Handler, run},
     error::GpuError,
 };
-
-use rand::RngExt;
-use web_time::Instant;
-
-// use glam::{U8Vec4, Vec2, vec2, vec4};
-//
-use bytemuck::{cast_slice};
 
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::*;
@@ -173,12 +164,15 @@ impl Handler for Game {
         Ok(())
     }
 
-    fn ui(&self, ui: &mut egui::Ui) {
-        ui.label("egui");
+    fn ui(&self, ctx: &egui::Context) {
+        egui::Window::new("Textures").show(ctx, |ui| {
+            ui.label("egui");
+            ui.label("egui");
 
-        if ui.button("click me").clicked() {
-            println!("clicked");
-        }
+            if ui.button("click me").clicked() {
+                log::info!("clicked");
+            }
+        });
     }
 }
 

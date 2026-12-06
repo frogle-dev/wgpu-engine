@@ -168,12 +168,10 @@ impl State {
     pub fn present_frame(
         &mut self,
         output: wgpu::SurfaceTexture,
-        ui_callback: impl Fn(&mut egui::Ui),
+        ui_callback: impl Fn(&egui::Context),
     ) {
         let raw_input = self.ui_state.take_egui_input(&self.window);
-        let mut ui_output = self.ui_ctx.run_pass(raw_input, |ctx| {
-            egui::Window::new("Debug").show(ctx, &ui_callback);
-        });
+        let mut ui_output = self.ui_ctx.run_pass(raw_input, ui_callback);
 
         let mut encoder = self
             .device
