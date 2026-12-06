@@ -103,7 +103,13 @@ impl Handler for Game {
             rows_per_image: None,
         }, extent);
 
-        let sampler = state.device.create_sampler(&wgpu::SamplerDescriptor::default());
+        let sampler = state.device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("sampler"),
+            mag_filter: wgpu::FilterMode::Linear,
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            ..Default::default()
+        });
 
         let bind_group = state.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Textures bind group"),

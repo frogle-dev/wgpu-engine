@@ -23,6 +23,7 @@ wgpu = "30.0.2"
 winit = { version = "0.30.13", features = ["android-native-activity"] }
 rand = "0.10.4"
 web-time = "1.1.0"
+egui = "0.38.0"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 console_error_panic_hook = "0.1.7"
