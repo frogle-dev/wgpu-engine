@@ -165,16 +165,14 @@ impl State {
         Ok(Some(output))
     }
 
-    pub fn present_frame(&mut self, output: wgpu::SurfaceTexture) {
+    pub fn present_frame(
+        &mut self,
+        output: wgpu::SurfaceTexture,
+        ui_callback: impl Fn(&mut egui::Ui),
+    ) {
         let raw_input = self.ui_state.take_egui_input(&self.window);
         let mut ui_output = self.ui_ctx.run_pass(raw_input, |ctx| {
-            egui::Window::new("Debug").show(ctx, |ui| {
-                ui.label("abcdefg");
-
-                if ui.button("click").clicked() {
-                    println!("clicked");
-                }
-            });
+            egui::Window::new("Debug").show(ctx, &ui_callback);
         });
 
         let mut encoder = self

@@ -172,6 +172,14 @@ impl Handler for Game {
 
         Ok(())
     }
+
+    fn ui(&self, ui: &mut egui::Ui) {
+        ui.label("egui");
+
+        if ui.button("click me").clicked() {
+            println!("clicked");
+        }
+    }
 }
 
 fn report(err: &dyn std::error::Error) {

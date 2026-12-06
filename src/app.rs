@@ -29,6 +29,9 @@ pub trait Handler: 'static + Sized {
         Ok(())
     }
 
+    #[allow(unused)]
+    fn ui(&self, ui: &mut egui::Ui) {}
+
     ////////////// TODO: move handle key here
 }
 
@@ -151,7 +154,9 @@ impl<H: Handler> ApplicationHandler<State> for App<H> {
                 };
 
                 self.handler.as_mut().unwrap().render(state).unwrap();
-                state.present_frame(output);
+                state.present_frame(output, |ui| {
+                    self.handler.as_ref().unwrap().ui(ui);
+                });
             }
             WindowEvent::KeyboardInput {
                 event:
