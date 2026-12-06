@@ -161,7 +161,10 @@ impl<H: Handler> ApplicationHandler<State> for App<H> {
                         ..
                     },
                 ..
-            } => self.handle_key(event_loop, code, key_state.is_pressed()),
+            } if !response.consumed => {
+                self.handle_key(event_loop, code, key_state.is_pressed());
+            }
+
             _ => {}
         }
     }
