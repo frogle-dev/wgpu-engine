@@ -54,6 +54,12 @@ impl<H: Handler> App<H> {
         }
     }
 
+    fn init_engine(&mut self, state: State) {
+        self.state = Some(state);
+
+        self.handler = Some(H::start(self.state.as_ref().unwrap()).unwrap());
+    }
+
     fn handle_key(&self, event_loop: &ActiveEventLoop, code: KeyCode, is_pressed: bool) {
         match (code, is_pressed) {
             (KeyCode::Escape, true) => event_loop.exit(),
@@ -87,9 +93,7 @@ impl<H: Handler> ApplicationHandler<State> for App<H> {
 
         #[cfg(not(target_arch = "wasm32"))]
         {
-            self.state = Some(pollster::block_on(State::new(window)).unwrap());
-
-            self.handler = Some(H::start(self.state.as_ref().unwrap()).unwrap());
+            self.init_engine(pollster::block_on(State::new(window)).unwrap());
         }
 
         #[cfg(target_arch = "wasm32")]
@@ -117,9 +121,7 @@ impl<H: Handler> ApplicationHandler<State> for App<H> {
             );
         }
 
-        self.state = Some(event);
-
-        self.handler = Some(H::start(self.state.as_ref().unwrap()).unwrap());
+        self.init_engine(event);
     }
 
     fn window_event(
@@ -147,6 +149,8 @@ impl<H: Handler> ApplicationHandler<State> for App<H> {
 
                 self.handler.as_mut().unwrap().render(state).unwrap();
                 state.present_frame(output);
+
+                let input = egui::RawInput::default();
             }
             WindowEvent::KeyboardInput {
                 event:

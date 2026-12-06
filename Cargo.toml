@@ -19,18 +19,21 @@ flume = "0.12.0"
 log = "0.4.35"
 pollster = "1.0.3"
 thiserror = "2.0.21"
-wgpu = "30.0.2"
-winit = { version = "0.30.13", features = ["android-native-activity"] }
 rand = "0.10.4"
 web-time = "1.1.0"
+
+wgpu = "30.0.2"
+winit = { version = "0.30.13", features = ["android-native-activity"] }
 egui = "0.38.0"
+egui-wgpu = "0.38.0"
+egui-winit = "0.38.0"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 console_error_panic_hook = "0.1.7"
 console_log = "1.1.0"
 wgpu = "30.0.2"
 wasm-bindgen = "0.2.130"
-wasm-bindgen-futures = "0.4.80"
+wasm-bindgen-futures = "0.4.80" 
 web-sys = { version = "0.3.107", features = [
     "Document",
     "Window",

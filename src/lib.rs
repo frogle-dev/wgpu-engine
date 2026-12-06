@@ -20,6 +20,10 @@ pub struct State {
     is_surface_configured: bool,
 
     window: Arc<Window>,
+
+    ui_ctx: egui::Context,
+    ui_state: egui_winit::State,
+    ui_renderer: egui_wgpu::Renderer,
 }
 
 impl State {
@@ -76,6 +80,23 @@ impl State {
             color_space: wgpu::SurfaceColorSpace::Auto,
         };
 
+        let ui_ctx = egui::Context::default();
+
+        let ui_state = egui_winit::State::new(
+            ui_ctx.clone(),
+            ui_ctx.viewport_id(),
+            &window,
+            Some(window.scale_factor() as f32),
+            None,
+            None,
+        );
+
+        let ui_renderer = egui_wgpu::Renderer::new(
+            &device,
+            surface_format,
+            egui_wgpu::RendererOptions::default(),
+        );
+
         Ok(Self {
             surface,
             surface_format,
@@ -85,6 +106,9 @@ impl State {
             config,
             is_surface_configured: false,
             window,
+            ui_ctx,
+            ui_state,
+            ui_renderer,
         })
     }
 
@@ -141,7 +165,72 @@ impl State {
         Ok(Some(output))
     }
 
-    pub fn present_frame(&self, output: wgpu::SurfaceTexture) {
+    pub fn present_frame(&mut self, output: wgpu::SurfaceTexture) {
+        let raw_input = self.ui_state.take_egui_input(&self.window);
+        let ui_output = self.ui_ctx.run_pass(raw_input, |ctx| {
+            egui::Window::new("Debug").show(ctx, |ui| {
+                ui.label("abcdefg");
+
+                if ui.button("click").clicked() {
+                    println!("clicked");
+                }
+            });
+        });
+
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+
+        self.ui_state
+            .handle_platform_output(&self.window, ui_output.platform_output);
+
+        let paint_jobs = self
+            .ui_ctx
+            .tessellate(ui_output.shapes, ui_output.pixels_per_point);
+
+        let screen = egui_wgpu::ScreenDescriptor {
+            size_in_pixels: [self.config.width, self.config.height],
+            pixels_per_point: ui_output.pixels_per_point,
+        };
+
+        for (id, delta) in &ui_output.textures_delta.set {
+            self.ui_renderer
+                .update_texture(&self.device, &self.queue, *id, &delta[0]);
+        }
+
+        self.ui_renderer.update_buffers(
+            &self.device,
+            &self.queue,
+            &mut encoder,
+            &paint_jobs,
+            &screen,
+        );
+
+        {
+            let mut pass = encoder
+                .begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("Egui render pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: self.surface_view.as_ref().unwrap(),
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                })
+                .forget_lifetime();
+
+            self.ui_renderer.render(&mut pass, &paint_jobs, &screen);
+        }
+
+        for id in &ui_output.textures_delta.free {
+            self.ui_renderer.free_texture(id);
+        }
+
+        self.queue.submit([encoder.finish()]);
         self.queue.present(output);
     }
 }
