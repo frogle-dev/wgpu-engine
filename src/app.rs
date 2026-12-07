@@ -30,7 +30,7 @@ pub trait Handler: 'static + Sized {
     }
 
     #[allow(unused)]
-    fn ui(&self, ctx: &egui::Context) {}
+    fn ui(&mut self, ctx: &egui::Context) {}
 
     ////////////// TODO: move handle key here
 }
@@ -155,7 +155,7 @@ impl<H: Handler> ApplicationHandler<State> for App<H> {
 
                 self.handler.as_mut().unwrap().render(state).unwrap();
                 state.present_frame(output, |ctx| {
-                    self.handler.as_ref().unwrap().ui(ctx);
+                    self.handler.as_mut().unwrap().ui(ctx);
                 });
             }
             WindowEvent::KeyboardInput {

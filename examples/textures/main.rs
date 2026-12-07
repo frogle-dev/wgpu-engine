@@ -8,9 +8,16 @@ use wgpu_engine::{
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::*;
 
+struct Settings {
+    addr_mode_u: wgpu::AddressMode,
+    addr_mode_v: wgpu::AddressMode,
+    mag_filter: wgpu::FilterMode,
+}
+
 struct Game {
     render_pipeline: wgpu::RenderPipeline,
-    bind_group: wgpu::BindGroup,
+    bind_groups: [wgpu::BindGroup; 8],
+    settings: Settings,
 }
 
 impl Handler for Game {
@@ -94,30 +101,39 @@ impl Handler for Game {
             rows_per_image: None,
         }, extent);
 
-        let sampler = state.device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("sampler"),
-            mag_filter: wgpu::FilterMode::Linear,
-            address_mode_u: wgpu::AddressMode::Repeat,
-            address_mode_v: wgpu::AddressMode::Repeat,
-            ..Default::default()
+        let bind_groups: [wgpu::BindGroup; 8] = std::array::from_fn(|i| {
+            let sampler = state.device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("sampler"),
+                address_mode_u: if i & 1 == 1 { wgpu::AddressMode::Repeat } else { wgpu::AddressMode::ClampToEdge },
+                address_mode_v: if i & 2 == 2 { wgpu::AddressMode::Repeat } else { wgpu::AddressMode::ClampToEdge },
+                mag_filter: if i & 4 == 4 { wgpu::FilterMode::Linear} else {wgpu::FilterMode::Nearest},
+                ..Default::default()
+            });
+
+            state.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(&format!("Textures bind group {i}")),
+                layout: &render_pipeline.get_bind_group_layout(0),
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0, resource: wgpu::BindingResource::Sampler(&sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1, resource: wgpu::BindingResource::TextureView(&view),
+                    },
+                ],
+            })
         });
 
-        let bind_group = state.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Textures bind group"),
-            layout: &render_pipeline.get_bind_group_layout(0),
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0, resource: wgpu::BindingResource::Sampler(&sampler),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1, resource: wgpu::BindingResource::TextureView(&view),
-                },
-            ],
-        });
+        let settings = Settings {
+            addr_mode_u: wgpu::AddressMode::Repeat,
+            addr_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+        };
 
         Ok(Self {
             render_pipeline,
-            bind_group,
+            bind_groups,
+            settings,
         })
     }
 
@@ -152,10 +168,15 @@ impl Handler for Game {
                 label: Some("Render encoder"),
             });
 
+        let bind_group_idx = 
+            (if self.settings.addr_mode_u == wgpu::AddressMode::Repeat {1} else {0}) + 
+            (if self.settings.addr_mode_v == wgpu::AddressMode::Repeat {2} else {0}) +  
+            (if self.settings.mag_filter == wgpu::FilterMode::Linear {4} else {0});
+
         {
             let mut render_pass = encoder.begin_render_pass(&render_pass_desc);
             render_pass.set_pipeline(&self.render_pipeline);
-            render_pass.set_bind_group(0, &self.bind_group, &[]);
+            render_pass.set_bind_group(0, &self.bind_groups[bind_group_idx], &[]);
             render_pass.draw(0..6, 0..1);
         }
 
@@ -164,14 +185,30 @@ impl Handler for Game {
         Ok(())
     }
 
-    fn ui(&self, ctx: &egui::Context) {
+    fn ui(&mut self, ctx: &egui::Context) {
         egui::Window::new("Textures").show(ctx, |ui| {
-            ui.label("egui");
-            ui.label("egui");
+            ui.label("Sampler options");
 
-            if ui.button("click me").clicked() {
-                log::info!("clicked");
-            }
+            egui::ComboBox::from_label("Address mode U")
+                .selected_text(format!("{:?}", self.settings.addr_mode_u))
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut self.settings.addr_mode_u, wgpu::AddressMode::Repeat, "Repeat");
+                    ui.selectable_value(&mut self.settings.addr_mode_u, wgpu::AddressMode::ClampToEdge, "Clamp to edge");
+                });
+
+            egui::ComboBox::from_label("Address mode V")
+                .selected_text(format!("{:?}", self.settings.addr_mode_v))
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut self.settings.addr_mode_v, wgpu::AddressMode::Repeat, "Repeat");
+                    ui.selectable_value(&mut self.settings.addr_mode_v, wgpu::AddressMode::ClampToEdge, "Clamp to edge");
+                });
+
+            egui::ComboBox::from_label("Mag filter mode")
+                .selected_text(format!("{:?}", self.settings.mag_filter))
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut self.settings.mag_filter, wgpu::FilterMode::Linear, "Linear");
+                    ui.selectable_value(&mut self.settings.mag_filter, wgpu::FilterMode::Nearest, "Nearest");
+                });
         });
     }
 }

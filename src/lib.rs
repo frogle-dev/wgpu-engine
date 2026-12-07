@@ -168,7 +168,7 @@ impl State {
     pub fn present_frame(
         &mut self,
         output: wgpu::SurfaceTexture,
-        ui_callback: impl Fn(&egui::Context),
+        ui_callback: impl FnMut(&egui::Context),
     ) {
         let raw_input = self.ui_state.take_egui_input(&self.window);
         let mut ui_output = self.ui_ctx.run_pass(raw_input, ui_callback);
