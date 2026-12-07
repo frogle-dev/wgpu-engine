@@ -1,5 +1,7 @@
 use std::{process::ExitCode};
 
+use wgpu::util::DeviceExt;
+
 use wgpu_engine::{
     app::{Handler, run},
     error::GpuError,
@@ -82,7 +84,7 @@ impl Handler for Game {
                 depth_or_array_layers: 1,
             };
 
-        let texture = state.device.create_texture(&wgpu::TextureDescriptor {
+        let texture = state.device.create_texture_with_data(&state.queue ,&wgpu::TextureDescriptor {
             label: Some("simple tex"),
             dimension: wgpu::TextureDimension::D2,
             size: extent,
@@ -91,15 +93,15 @@ impl Handler for Game {
             format: wgpu::TextureFormat::Rgba8Unorm,
             view_formats: &[],
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        });
+        }, wgpu::util::TextureDataOrder::MipMajor, bytemuck::cast_slice(&tex_data));
 
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
 
-        state.queue.write_texture(texture.as_image_copy(), bytemuck::cast_slice(&tex_data), wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(TEX_WIDTH as u32 * 4),
-            rows_per_image: None,
-        }, extent);
+        // state.queue.write_texture(texture.as_image_copy(), bytemuck::cast_slice(&tex_data), wgpu::TexelCopyBufferLayout {
+        //     offset: 0,
+        //     bytes_per_row: Some(TEX_WIDTH as u32 * 4),
+        //     rows_per_image: None,
+        // }, extent);
 
         let bind_groups: [wgpu::BindGroup; 8] = std::array::from_fn(|i| {
             let sampler = state.device.create_sampler(&wgpu::SamplerDescriptor {
@@ -123,6 +125,8 @@ impl Handler for Game {
                 ],
             })
         });
+
+        // let render_tex = state.device.create_texture
 
         let settings = Settings {
             addr_mode_u: wgpu::AddressMode::Repeat,
