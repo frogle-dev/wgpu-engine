@@ -19,7 +19,7 @@ pub struct State {
     config: wgpu::SurfaceConfiguration,
     is_surface_configured: bool,
 
-    window: Arc<Window>,
+    pub window: Arc<Window>,
 
     ui_ctx: egui::Context,
     ui_state: egui_winit::State,

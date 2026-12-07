@@ -17,6 +17,9 @@ struct Settings {
 }
 
 struct Game {
+    render_tex: wgpu::Texture,
+    render_tex_view: wgpu::TextureView,
+
     render_pipeline: wgpu::RenderPipeline,
     bind_groups: [wgpu::BindGroup; 8],
     settings: Settings,
@@ -35,7 +38,7 @@ impl Handler for Game {
             state
                 .device
                 .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                    label: Some("Hardcoded red triangle render pipeline"),
+                    label: Some("textures render pipeline"),
                     layout: None,
                     vertex: wgpu::VertexState {
                         module: &shader,
@@ -97,12 +100,6 @@ impl Handler for Game {
 
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
 
-        // state.queue.write_texture(texture.as_image_copy(), bytemuck::cast_slice(&tex_data), wgpu::TexelCopyBufferLayout {
-        //     offset: 0,
-        //     bytes_per_row: Some(TEX_WIDTH as u32 * 4),
-        //     rows_per_image: None,
-        // }, extent);
-
         let bind_groups: [wgpu::BindGroup; 8] = std::array::from_fn(|i| {
             let sampler = state.device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("sampler"),
@@ -126,7 +123,24 @@ impl Handler for Game {
             })
         });
 
-        // let render_tex = state.device.create_texture
+        let window_size = state.window.inner_size();
+
+        let render_tex = state.device.create_texture(&wgpu::TextureDescriptor{
+            label: Some("low res render tex"),
+            dimension: wgpu::TextureDimension::D2,
+            size: wgpu::Extent3d {
+                width: window_size.width,
+                height: window_size.height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            format: state.surface_format,
+            view_formats: &[],
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        });
+
+        let render_tex_view = render_tex.create_view(&wgpu::TextureViewDescriptor::default());
 
         let settings = Settings {
             addr_mode_u: wgpu::AddressMode::Repeat,
@@ -135,6 +149,8 @@ impl Handler for Game {
         };
 
         Ok(Self {
+            render_tex,
+            render_tex_view,
             render_pipeline,
             bind_groups,
             settings,
@@ -150,9 +166,9 @@ impl Handler for Game {
         };
 
         let render_pass_desc = wgpu::RenderPassDescriptor {
-            label: Some("Basic render pass"),
+            label: Some("Texture render pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: state.surface_view.as_ref().unwrap(),
+                view: &self.render_tex_view,
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
