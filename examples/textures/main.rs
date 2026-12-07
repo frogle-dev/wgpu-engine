@@ -63,6 +63,35 @@ impl Handler for Game {
                     cache: None,
                 });
 
+        let tex_pipeline =
+            state
+                .device
+                .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some("textures render pipeline"),
+                    layout: None,
+                    vertex: wgpu::VertexState {
+                        module: &shader,
+                        entry_point: None, // None: must be one vertex entry point
+                        compilation_options: Default::default(),
+                        buffers: &[],
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &shader,
+                        entry_point: None,
+                        compilation_options: Default::default(),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: state.surface_format,
+                            blend: None,
+                            write_mask: Default::default(),
+                        })],
+                    }),
+                    primitive: Default::default(),
+                    depth_stencil: None,
+                    multisample: Default::default(),
+                    multiview_mask: None,
+                    cache: None,
+                });
+
         const TEX_WIDTH: usize = 5;
         const TEX_HEIGHT: usize = 7;
 
@@ -129,18 +158,39 @@ impl Handler for Game {
             label: Some("low res render tex"),
             dimension: wgpu::TextureDimension::D2,
             size: wgpu::Extent3d {
-                width: window_size.width,
-                height: window_size.height,
+                width: window_size.width / 64,
+                height: window_size.height / 64,
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
             sample_count: 1,
             format: state.surface_format,
             view_formats: &[],
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
         });
 
         let render_tex_view = render_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let render_sampler = state.device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("render tex sampler"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Nearest,
+            ..Default::default()
+        });
+
+        let render_bind_group = state.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("render_bind_group"),
+            layout: &render_pipeline.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0, resource: wgpu::BindingResource::Sampler(&render_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1, resource: wgpu::BindingResource::TextureView(&render_tex_view),
+                }
+            ],
+        });
 
         let settings = Settings {
             addr_mode_u: wgpu::AddressMode::Repeat,
@@ -165,8 +215,8 @@ impl Handler for Game {
             a: 1.0,
         };
 
-        let render_pass_desc = wgpu::RenderPassDescriptor {
-            label: Some("Texture render pass"),
+        let lowres_render_pass = wgpu::RenderPassDescriptor {
+            label: Some("low res texture render pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: &self.render_tex_view,
                 depth_slice: None,
@@ -194,10 +244,30 @@ impl Handler for Game {
             (if self.settings.mag_filter == wgpu::FilterMode::Linear {4} else {0});
 
         {
-            let mut render_pass = encoder.begin_render_pass(&render_pass_desc);
-            render_pass.set_pipeline(&self.render_pipeline);
-            render_pass.set_bind_group(0, &self.bind_groups[bind_group_idx], &[]);
-            render_pass.draw(0..6, 0..1);
+            let mut pass = encoder.begin_render_pass(&lowres_render_pass);
+            pass.set_pipeline(&self.render_pipeline);
+            pass.set_bind_group(0, &self.bind_groups[bind_group_idx], &[]);
+            pass.draw(0..6, 0..1);
+        }
+
+        let surface_render_pass = wgpu::RenderPassDescriptor {
+            label: Some("surface render pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: state.surface_view.as_ref().unwrap(),
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(clear_color),
+                    store: wgpu::StoreOp::Store,
+                },
+                depth_slice: None,
+                resolve_target: None,
+            })],
+            ..Default::default()
+        };
+
+        {
+            let mut pass = encoder.begin_render_pass(&surface_render_pass);
+            pass.set_pipeline(&self.render_pipeline);
+            // pass.set_bind_group(
         }
 
         state.queue.submit([encoder.finish()]);
