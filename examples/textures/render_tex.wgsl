@@ -7,13 +7,13 @@ struct VertexOutput {
 fn vs(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
     let pos = array(
         // 1st triangle
-        vec2f(0.0, 0.0),
-        vec2f(1.0, 0.0),
-        vec2f(0.0, 1.0),
+        vec2f(-1.0, -1.0),
+        vec2f(1.0, -1.0),
+        vec2f(-1.0, 1.0),
 
         // 2nd triangle
-        vec2f(0.0, 1.0),
-        vec2f(1.0, 0.0),
+        vec2f(-1.0, 1.0),
+        vec2f(1.0, -1.0),
         vec2f(1.0, 1.0),
     );
 
