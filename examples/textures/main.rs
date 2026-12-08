@@ -17,8 +17,10 @@ struct Settings {
 }
 
 struct Game {
+    render_tex_pipeline: wgpu::RenderPipeline,
     render_tex: wgpu::Texture,
     render_tex_view: wgpu::TextureView,
+    render_bind_group: wgpu::BindGroup,
 
     render_pipeline: wgpu::RenderPipeline,
     bind_groups: [wgpu::BindGroup; 8],
@@ -27,7 +29,7 @@ struct Game {
 
 impl Handler for Game {
     fn start(state: &wgpu_engine::State) -> Result<Self, GpuError> {
-        let shader = state
+        let tex_shader = state
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Textures shader"),
@@ -41,13 +43,13 @@ impl Handler for Game {
                     label: Some("textures render pipeline"),
                     layout: None,
                     vertex: wgpu::VertexState {
-                        module: &shader,
+                        module: &tex_shader,
                         entry_point: None, // None: must be one vertex entry point
                         compilation_options: Default::default(),
                         buffers: &[],
                     },
                     fragment: Some(wgpu::FragmentState {
-                        module: &shader,
+                        module: &tex_shader,
                         entry_point: None,
                         compilation_options: Default::default(),
                         targets: &[Some(wgpu::ColorTargetState {
@@ -63,20 +65,27 @@ impl Handler for Game {
                     cache: None,
                 });
 
-        let tex_pipeline =
+        let render_tex_shader = state
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("render tex shader"),
+                source: wgpu::ShaderSource::Wgsl(include_str!("./render_tex.wgsl").into()),
+            });
+
+        let render_tex_pipeline =
             state
                 .device
                 .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                     label: Some("textures render pipeline"),
                     layout: None,
                     vertex: wgpu::VertexState {
-                        module: &shader,
+                        module: &render_tex_shader,
                         entry_point: None, // None: must be one vertex entry point
                         compilation_options: Default::default(),
                         buffers: &[],
                     },
                     fragment: Some(wgpu::FragmentState {
-                        module: &shader,
+                        module: &render_tex_shader,
                         entry_point: None,
                         compilation_options: Default::default(),
                         targets: &[Some(wgpu::ColorTargetState {
@@ -181,7 +190,7 @@ impl Handler for Game {
 
         let render_bind_group = state.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("render_bind_group"),
-            layout: &render_pipeline.get_bind_group_layout(0),
+            layout: &render_tex_pipeline.get_bind_group_layout(0),
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0, resource: wgpu::BindingResource::Sampler(&render_sampler),
@@ -199,8 +208,11 @@ impl Handler for Game {
         };
 
         Ok(Self {
+            render_tex_pipeline,
             render_tex,
             render_tex_view,
+            render_bind_group,
+
             render_pipeline,
             bind_groups,
             settings,
@@ -266,8 +278,9 @@ impl Handler for Game {
 
         {
             let mut pass = encoder.begin_render_pass(&surface_render_pass);
-            pass.set_pipeline(&self.render_pipeline);
-            // pass.set_bind_group(
+            pass.set_pipeline(&self.render_tex_pipeline);
+            pass.set_bind_group(0, &self.render_bind_group, &[]);
+            pass.draw(0..6, 0..1);
         }
 
         state.queue.submit([encoder.finish()]);
