@@ -23,6 +23,8 @@ impl<'a> BufferMut for WriteOnlyBuf<'a> {
     }
 }
 
+/// not recommended to use for vertex buffers, since this follows
+/// storage and uniform buffer alignment rules (std430)
 pub fn storage_upload(
     queue: &wgpu::Queue,
     buffer: &wgpu::Buffer,

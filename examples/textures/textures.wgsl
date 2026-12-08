@@ -3,6 +3,13 @@ struct VertexOutput {
     @location(0) uv: vec2f,
 };
 
+struct Uniforms {
+    scale: vec2f,
+    offset: vec2f,
+};
+
+@group(0) @binding(2) var<uniform> uni: Uniforms;
+
 @vertex
 fn vs(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
     let pos = array(
@@ -20,7 +27,7 @@ fn vs(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
     var vs_output: VertexOutput;
 
     let xy = pos[vertex_index];
-    vs_output.pos = vec4f(xy, 0.0, 1.0);
+    vs_output.pos = vec4f(xy * uni.scale + uni.offset, 0.0, 1.0);
     vs_output.uv = vec2f(xy.x * 2.0, (1.0 - xy.y) * 2.0);
 
     return vs_output;

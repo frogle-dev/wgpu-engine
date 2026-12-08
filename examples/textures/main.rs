@@ -1,11 +1,17 @@
 use std::{process::ExitCode};
 
+use glam::{Vec2, vec2};
 use wgpu::util::DeviceExt;
 
 use wgpu_engine::{
     app::{Handler, run},
     error::GpuError,
+    gpu_util::storage_upload,
 };
+
+use encase::ShaderType;
+
+use web_time::Instant;
 
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::*;
@@ -14,20 +20,30 @@ struct Settings {
     addr_mode_u: wgpu::AddressMode,
     addr_mode_v: wgpu::AddressMode,
     mag_filter: wgpu::FilterMode,
+    min_filter: wgpu::FilterMode,
 }
 
-struct Game {
+#[derive(ShaderType)]
+struct Uniforms {
+    scale: Vec2,
+    offset: Vec2,
+}
+
+struct Example {
     render_tex_pipeline: wgpu::RenderPipeline,
-    render_tex: wgpu::Texture,
     render_tex_view: wgpu::TextureView,
     render_bind_group: wgpu::BindGroup,
 
+    uniform_buf: wgpu::Buffer,
+
     render_pipeline: wgpu::RenderPipeline,
-    bind_groups: [wgpu::BindGroup; 8],
+    bind_groups: [wgpu::BindGroup; 16],
     settings: Settings,
+
+    instant: Instant,
 }
 
-impl Handler for Game {
+impl Handler for Example {
     fn start(state: &wgpu_engine::State) -> Result<Self, GpuError> {
         let tex_shader = state
             .device
@@ -138,12 +154,20 @@ impl Handler for Game {
 
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
 
-        let bind_groups: [wgpu::BindGroup; 8] = std::array::from_fn(|i| {
+        let uniform_buf = state.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("uniforms for moving tex"),
+            size: Uniforms::min_size().get(),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let bind_groups: [wgpu::BindGroup; 16] = std::array::from_fn(|i| {
             let sampler = state.device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("sampler"),
                 address_mode_u: if i & 1 == 1 { wgpu::AddressMode::Repeat } else { wgpu::AddressMode::ClampToEdge },
                 address_mode_v: if i & 2 == 2 { wgpu::AddressMode::Repeat } else { wgpu::AddressMode::ClampToEdge },
-                mag_filter: if i & 4 == 4 { wgpu::FilterMode::Linear} else {wgpu::FilterMode::Nearest},
+                mag_filter: if i & 4 == 4 { wgpu::FilterMode::Linear } else { wgpu::FilterMode::Nearest },
+                min_filter: if i & 8 == 8 { wgpu::FilterMode::Linear } else { wgpu::FilterMode::Nearest },
                 ..Default::default()
             });
 
@@ -156,6 +180,9 @@ impl Handler for Game {
                     },
                     wgpu::BindGroupEntry {
                         binding: 1, resource: wgpu::BindingResource::TextureView(&view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2, resource: uniform_buf.as_entire_binding(),
                     },
                 ],
             })
@@ -182,8 +209,8 @@ impl Handler for Game {
 
         let render_sampler = state.device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("render tex sampler"),
-            address_mode_u: wgpu::AddressMode::Repeat,
-            address_mode_v: wgpu::AddressMode::Repeat,
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
             mag_filter: wgpu::FilterMode::Nearest,
             ..Default::default()
         });
@@ -205,17 +232,21 @@ impl Handler for Game {
             addr_mode_u: wgpu::AddressMode::Repeat,
             addr_mode_v: wgpu::AddressMode::Repeat,
             mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear, 
         };
 
         Ok(Self {
             render_tex_pipeline,
-            render_tex,
             render_tex_view,
             render_bind_group,
+
+            uniform_buf,
 
             render_pipeline,
             bind_groups,
             settings,
+
+            instant: Instant::now(),
         })
     }
 
@@ -226,6 +257,16 @@ impl Handler for Game {
             b: 0.7,
             a: 1.0,
         };
+
+        let time = self.instant.elapsed().as_secs_f32();
+
+        let win_size = state.window.inner_size();
+        let uniforms = Uniforms {
+            scale: vec2(4.0 / win_size.width as f32, 4.0 / win_size.height as f32),
+            offset: vec2((time * 0.25).sin() * 0.8, -0.8),
+        };
+
+        storage_upload(&state.queue, &self.uniform_buf, &uniforms)?;
 
         let lowres_render_pass = wgpu::RenderPassDescriptor {
             label: Some("low res texture render pass"),
@@ -253,7 +294,8 @@ impl Handler for Game {
         let bind_group_idx = 
             (if self.settings.addr_mode_u == wgpu::AddressMode::Repeat {1} else {0}) + 
             (if self.settings.addr_mode_v == wgpu::AddressMode::Repeat {2} else {0}) +  
-            (if self.settings.mag_filter == wgpu::FilterMode::Linear {4} else {0});
+            (if self.settings.mag_filter == wgpu::FilterMode::Linear {4} else {0}) +
+            (if self.settings.min_filter == wgpu::FilterMode::Linear {8} else {0});
 
         {
             let mut pass = encoder.begin_render_pass(&lowres_render_pass);
@@ -312,6 +354,13 @@ impl Handler for Game {
                     ui.selectable_value(&mut self.settings.mag_filter, wgpu::FilterMode::Linear, "Linear");
                     ui.selectable_value(&mut self.settings.mag_filter, wgpu::FilterMode::Nearest, "Nearest");
                 });
+
+            egui::ComboBox::from_label("Min filter mode")
+                .selected_text(format!("{:?}", self.settings.min_filter))
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut self.settings.min_filter, wgpu::FilterMode::Linear, "Linear");
+                    ui.selectable_value(&mut self.settings.min_filter, wgpu::FilterMode::Nearest, "Nearest");
+                });
         });
     }
 }
@@ -326,7 +375,7 @@ fn report(err: &dyn std::error::Error) {
 }
 
 fn main() -> ExitCode {
-    if let Err(err) = run::<Game>() {
+    if let Err(err) = run::<Example>() {
         report(&err);
         return ExitCode::FAILURE;
     }
@@ -338,7 +387,7 @@ fn main() -> ExitCode {
 #[wasm_bindgen(start)]
 pub fn web_start() -> Result<(), wasm_bindgen::JsValue> {
     console_error_panic_hook::set_once();
-    run::<Game>().unwrap_throw();
+    run::<Example>().unwrap_throw();
 
     Ok(())
 }
