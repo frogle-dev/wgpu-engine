@@ -21,7 +21,7 @@ fn vs(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
 
     let xy = pos[vertex_index];
     vs_output.pos = vec4f(xy, 0.0, 1.0);
-    vs_output.uv = vec2f(xy.x, 1.0 - xy.y);
+    vs_output.uv = vec2f(max(xy.x, 0), 1.0 - max(xy.y, 0));
 
     return vs_output;
 }
