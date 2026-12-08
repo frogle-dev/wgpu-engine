@@ -41,6 +41,8 @@
             toolchain
             wgsl-analyzer
 
+            renderdoc
+
             wasm-bindgen-cli
 
             python3

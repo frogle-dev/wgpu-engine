@@ -262,7 +262,7 @@ impl Handler for Example {
 
         let win_size = state.window.inner_size();
         let uniforms = Uniforms {
-            scale: vec2(4.0 / win_size.width as f32, 4.0 / win_size.height as f32),
+            scale: vec2(4.0 / (win_size.width / 64) as f32, 4.0 / (win_size.height / 64) as f32),
             offset: vec2((time * 0.25).sin() * 0.8, -0.8),
         };
 
