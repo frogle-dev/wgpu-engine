@@ -1,6 +1,6 @@
 use std::{process::ExitCode};
 
-use glam::{Vec2, vec2};
+use glam::{Vec2, vec2, Vec3, Vec4};
 use wgpu::util::DeviceExt;
 
 use wgpu_engine::{
@@ -27,6 +27,65 @@ struct Settings {
 struct Uniforms {
     scale: Vec2,
     offset: Vec2,
+}
+
+/// tl - top left pixel
+/// tr - top right pixel
+/// bl - bottom left pixel
+/// br - bottom right pixel
+/// the colors of these 4 pixels are blended into 1 color
+fn bilinear_filter(tl: Vec3, tr: Vec3, bl: Vec3, br: Vec3, t1: f32, t2: f32) -> Vec3 {
+    let t = tl.lerp(tr, t1);
+    let b = bl.lerp(br, t1);
+
+    t.lerp(b, t2)
+}
+
+/// format: rgba8unorm
+fn create_next_mip_level(data: &[Vec3], width: usize, height: usize) -> (&[Vec3], usize, usize) {
+    let dst_width = (width / 2).max(1);
+    let dst_height = (height / 2).max(1);
+    let mut dst = vec![Vec3::ZERO; dst_width * dst_height];
+
+    let get_src_pixel = |x: usize, y: usize| {
+        let idx = y * width + x;
+
+        data[idx]
+    };
+
+    for y in 0..height {
+        for x in 0..width {
+            let u = (x as f32 + 0.5) / dst_width as f32;
+            let v = (y as f32 + 0.5) / dst_height as f32;
+
+            let su = u * width as f32 - 0.5;
+            let sv = v * height as f32 - 0.5;
+
+            let tx = su as usize;
+            let ty = sv as usize;
+
+            let t1 = su % 1.0;
+            let t2 = sv % 1.0;
+
+            let tl = get_src_pixel(tx + 0, ty + 0);
+            let tr = get_src_pixel(tx + 1, ty + 0);
+            let bl = get_src_pixel(tx + 0, ty + 1);
+            let br = get_src_pixel(tx + 1, ty + 1);
+
+            let dst_idx = y * dst_width + x;
+            dst[dst_idx] = bilinear_filter(tl, tr, bl, br, t1, t2);
+        }
+    }
+
+    (data, dst_width, dst_height)
+}
+
+fn generate_mipmaps(data: &[Vec3], width: usize) {
+    let height = data.len() / width;
+
+    let mut 
+
+    while 
 }
 
 struct Example {
