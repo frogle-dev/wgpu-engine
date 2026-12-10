@@ -1,6 +1,6 @@
 use std::{process::ExitCode};
 
-use glam::{Vec2, vec2, Vec3, Vec4};
+use glam::{Vec2, vec2, U8Vec4, u8vec4};
 use wgpu::util::DeviceExt;
 
 use wgpu_engine::{
@@ -21,6 +21,7 @@ struct Settings {
     addr_mode_v: wgpu::AddressMode,
     mag_filter: wgpu::FilterMode,
     min_filter: wgpu::FilterMode,
+    scale: f32,
 }
 
 #[derive(ShaderType)]
@@ -34,32 +35,30 @@ struct Uniforms {
 /// bl - bottom left pixel
 /// br - bottom right pixel
 /// the colors of these 4 pixels are blended into 1 color
-fn bilinear_filter(tl: Vec3, tr: Vec3, bl: Vec3, br: Vec3, t1: f32, t2: f32) -> Vec3 {
-    let t = tl.lerp(tr, t1);
-    let b = bl.lerp(br, t1);
+fn bilinear_filter(tl: U8Vec4, tr: U8Vec4, bl: U8Vec4, br: U8Vec4, t1: f32, t2: f32) -> U8Vec4 {
+    let t = tl.as_vec4().lerp(tr.as_vec4(), t1);
+    let b = bl.as_vec4().lerp(br.as_vec4(), t1);
 
-    t.lerp(b, t2)
+    t.lerp(b, t2).as_u8vec4()
 }
 
+// struct Mipmap {
+//     data: Vec<U8Vec4>,
+//     width: usize,
+//     height: usize,
+// }
+
 /// format: rgba8unorm
-fn create_next_mip_level(data: &[Vec3], width: usize, height: usize) -> (&[Vec3], usize, usize) {
-    let dst_width = (width / 2).max(1);
-    let dst_height = (height / 2).max(1);
-    let mut dst = vec![Vec3::ZERO; dst_width * dst_height];
+fn create_next_mip_level(src: &[U8Vec4], src_width: usize, src_height: usize, dst: &mut [U8Vec4], dst_width: usize, dst_height: usize) {
+    let src_pixel = |x: usize, y: usize| src[y * src_width + x];
 
-    let get_src_pixel = |x: usize, y: usize| {
-        let idx = y * width + x;
-
-        data[idx]
-    };
-
-    for y in 0..height {
-        for x in 0..width {
+    for y in 0..dst_height {
+        for x in 0..dst_width {
             let u = (x as f32 + 0.5) / dst_width as f32;
             let v = (y as f32 + 0.5) / dst_height as f32;
 
-            let su = u * width as f32 - 0.5;
-            let sv = v * height as f32 - 0.5;
+            let su = u * src_width as f32 - 0.5;
+            let sv = v * src_height as f32 - 0.5;
 
             let tx = su as usize;
             let ty = sv as usize;
@@ -67,25 +66,43 @@ fn create_next_mip_level(data: &[Vec3], width: usize, height: usize) -> (&[Vec3]
             let t1 = su % 1.0;
             let t2 = sv % 1.0;
 
-            let tl = get_src_pixel(tx + 0, ty + 0);
-            let tr = get_src_pixel(tx + 1, ty + 0);
-            let bl = get_src_pixel(tx + 0, ty + 1);
-            let br = get_src_pixel(tx + 1, ty + 1);
+            let tl = src_pixel(tx + 0, ty + 0);
+            let tr = src_pixel(tx + 1, ty + 0);
+            let bl = src_pixel(tx + 0, ty + 1);
+            let br = src_pixel(tx + 1, ty + 1);
 
             let dst_idx = y * dst_width + x;
             dst[dst_idx] = bilinear_filter(tl, tr, bl, br, t1, t2);
         }
     }
-
-    (data, dst_width, dst_height)
 }
 
-fn generate_mipmaps(data: &[Vec3], width: usize) {
-    let height = data.len() / width;
+fn generate_mipmaps(base: &[U8Vec4], width: usize, height: usize) -> Vec<U8Vec4> {
+    let num_mips = 1 + width.max(height).ilog2() as usize;
 
-    let mut 
+    let mut mip_sizes = Vec::<usize>::with_capacity(num_mips);
 
-    while 
+    let mut mip_data_len = width * height;
+    for i in 0..num_mips {
+        let scaled_res = mip_data_len / 4;
+
+        mip_data_len += scaled_res;
+        mip_sizes.push(scaled_res);
+    }
+
+    let mut mip_data = Vec::<U8Vec4>::with_capacity(mip_data_len);
+    mip_data.extend_from_slice(base);
+
+    let mut offset = 0_usize;
+    for size in mip_sizes {
+        create_next_mip_level(mip_data[offset..offset + size], );
+
+        mips.append(&mut mip.data);
+
+        offset += size;
+    }
+
+    return mips;
 }
 
 struct Example {
@@ -179,9 +196,9 @@ impl Handler for Example {
         const TEX_WIDTH: usize = 5;
         const TEX_HEIGHT: usize = 7;
 
-        let r = [255_u8, 0, 0, 255];
-        let y = [255_u8, 255, 0, 255];
-        let b = [0_u8, 0, 255, 255];
+        let r = u8vec4(255, 0, 0, 255);
+        let y = u8vec4(255, 255, 0, 255);
+        let b = u8vec4(0, 0, 255, 255);
 
         #[rustfmt::skip]
         let tex_data: [_; TEX_WIDTH * TEX_HEIGHT] = [
@@ -200,16 +217,18 @@ impl Handler for Example {
                 depth_or_array_layers: 1,
             };
 
+        let mips = generate_mipmaps(Mipmap {data: tex_data.to_vec(), width: TEX_WIDTH, height: TEX_HEIGHT });
+
         let texture = state.device.create_texture_with_data(&state.queue ,&wgpu::TextureDescriptor {
             label: Some("simple tex"),
             dimension: wgpu::TextureDimension::D2,
             size: extent,
-            mip_level_count: 1,
+            mip_level_count: mips.len() as u32,
             sample_count: 1,
             format: wgpu::TextureFormat::Rgba8Unorm,
             view_formats: &[],
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        }, wgpu::util::TextureDataOrder::MipMajor, bytemuck::cast_slice(&tex_data));
+        }, wgpu::util::TextureDataOrder::MipMajor, bytemuck::cast_slice(&mips));
 
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
 
@@ -292,6 +311,7 @@ impl Handler for Example {
             addr_mode_v: wgpu::AddressMode::Repeat,
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear, 
+            scale: 1.0,
         };
 
         Ok(Self {
@@ -321,7 +341,7 @@ impl Handler for Example {
 
         let win_size = state.window.inner_size();
         let uniforms = Uniforms {
-            scale: vec2(4.0 / (win_size.width / 64) as f32, 4.0 / (win_size.height / 64) as f32),
+            scale: vec2(4.0 / (win_size.width / 64) as f32 * self.settings.scale, 4.0 / (win_size.height / 64) as f32 * self.settings.scale),
             offset: vec2((time * 0.25).sin() * 0.8, -0.8),
         };
 
@@ -420,6 +440,9 @@ impl Handler for Example {
                     ui.selectable_value(&mut self.settings.min_filter, wgpu::FilterMode::Linear, "Linear");
                     ui.selectable_value(&mut self.settings.min_filter, wgpu::FilterMode::Nearest, "Nearest");
                 });
+
+            ui.add(egui::Slider::new(&mut self.settings.scale, 0.0..=100.0)
+                .text("Scale"));
         });
     }
 }
