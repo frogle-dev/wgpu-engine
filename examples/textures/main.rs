@@ -49,7 +49,10 @@ fn bilinear_filter(tl: U8Vec4, tr: U8Vec4, bl: U8Vec4, br: U8Vec4, t1: f32, t2: 
 // }
 
 /// format: rgba8unorm
-fn create_next_mip_level(src: &[U8Vec4], src_width: usize, src_height: usize, dst: &mut [U8Vec4], dst_width: usize, dst_height: usize) {
+fn create_next_mip_level(
+    src: &[U8Vec4], src_width: usize, src_height: usize, 
+    dst: &mut [U8Vec4], dst_width: usize, dst_height: usize
+) {
     let src_pixel = |x: usize, y: usize| src[y * src_width + x];
 
     for y in 0..dst_height {
@@ -66,43 +69,55 @@ fn create_next_mip_level(src: &[U8Vec4], src_width: usize, src_height: usize, ds
             let t1 = su % 1.0;
             let t2 = sv % 1.0;
 
-            let tl = src_pixel(tx + 0, ty + 0);
-            let tr = src_pixel(tx + 1, ty + 0);
-            let bl = src_pixel(tx + 0, ty + 1);
-            let br = src_pixel(tx + 1, ty + 1);
+            let x1 = (tx + 1).min(src_width - 1);
+            let y1 = (ty + 1).min(src_height - 1);
 
-            let dst_idx = y * dst_width + x;
-            dst[dst_idx] = bilinear_filter(tl, tr, bl, br, t1, t2);
+            let tl = src_pixel(tx, ty);
+            let tr = src_pixel(x1, ty);
+            let bl = src_pixel(tx, y1);
+            let br = src_pixel(x1, y1);
+
+            dst[y * dst_width + x] = bilinear_filter(tl, tr, bl, br, t1, t2);
         }
     }
 }
 
-fn generate_mipmaps(base: &[U8Vec4], width: usize, height: usize) -> Vec<U8Vec4> {
+fn next_dims(width: usize, height: usize) -> (usize, usize) {
+    ((width / 2).max(1), (height / 2).max(1))
+}
+
+/// returns: (mip_data, num_mips)
+fn generate_mipmaps(base: &[U8Vec4], width: usize, height: usize) -> (Vec<U8Vec4>, usize) {
     let num_mips = 1 + width.max(height).ilog2() as usize;
 
-    let mut mip_sizes = Vec::<usize>::with_capacity(num_mips);
+    let mut total = 0;
+    let (mut w, mut h) = (width, height);
+    for _ in 0..num_mips {
+        total += w * h;
 
-    let mut mip_data_len = width * height;
-    for i in 0..num_mips {
-        let scaled_res = mip_data_len / 4;
-
-        mip_data_len += scaled_res;
-        mip_sizes.push(scaled_res);
+        (w, h) = next_dims(w, h);
     }
 
-    let mut mip_data = Vec::<U8Vec4>::with_capacity(mip_data_len);
-    mip_data.extend_from_slice(base);
+    let mut data = vec![U8Vec4::ZERO; total];
+    data[..width * height].copy_from_slice(base);
 
     let mut offset = 0_usize;
-    for size in mip_sizes {
-        create_next_mip_level(mip_data[offset..offset + size], );
+    let (mut w, mut h) = (width, height);
+    for _ in 1..num_mips {
+        let (nw, nh) = next_dims(w, h);
+        let src_end = offset + w * h;
 
-        mips.append(&mut mip.data);
+        let (head, tail) = data.split_at_mut(src_end);
+        create_next_mip_level(
+            &head[offset..], w, h, 
+            &mut tail[..nw * nh], nw, nh
+        );
 
-        offset += size;
+        offset = src_end;
+        (w, h) = (nw, nh);
     }
 
-    return mips;
+    (data, num_mips)
 }
 
 struct Example {
@@ -217,18 +232,18 @@ impl Handler for Example {
                 depth_or_array_layers: 1,
             };
 
-        let mips = generate_mipmaps(Mipmap {data: tex_data.to_vec(), width: TEX_WIDTH, height: TEX_HEIGHT });
+        let (mip_data, num_mips) = generate_mipmaps(&tex_data, TEX_WIDTH, TEX_HEIGHT);
 
         let texture = state.device.create_texture_with_data(&state.queue ,&wgpu::TextureDescriptor {
             label: Some("simple tex"),
             dimension: wgpu::TextureDimension::D2,
             size: extent,
-            mip_level_count: mips.len() as u32,
+            mip_level_count: num_mips as u32,
             sample_count: 1,
             format: wgpu::TextureFormat::Rgba8Unorm,
             view_formats: &[],
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        }, wgpu::util::TextureDataOrder::MipMajor, bytemuck::cast_slice(&mips));
+        }, wgpu::util::TextureDataOrder::MipMajor, bytemuck::cast_slice(&mip_data));
 
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
 
