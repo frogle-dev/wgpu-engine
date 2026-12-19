@@ -42,12 +42,6 @@ fn bilinear_filter(tl: U8Vec4, tr: U8Vec4, bl: U8Vec4, br: U8Vec4, t1: f32, t2: 
     t.lerp(b, t2).as_u8vec4()
 }
 
-// struct Mipmap {
-//     data: Vec<U8Vec4>,
-//     width: usize,
-//     height: usize,
-// }
-
 /// format: rgba8unorm
 fn create_next_mip_level(
     src: &[U8Vec4], src_width: usize, src_height: usize, 
@@ -457,7 +451,9 @@ impl Handler for Example {
                 });
 
             ui.add(egui::Slider::new(&mut self.settings.scale, 0.0..=100.0)
-                .text("Scale"));
+                .text("Scale")
+                .step_by(0.1)
+                .fixed_decimals(1));
         });
     }
 }
