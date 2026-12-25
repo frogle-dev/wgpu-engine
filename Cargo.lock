@@ -213,6 +213,7 @@ dependencies = [
  "bawg_asset_loader",
  "bawg_renderer",
  "bytemuck",
+ "console_error_panic_hook",
  "egui",
  "encase",
  "glam",
@@ -234,7 +235,6 @@ name = "bawg_renderer"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
- "console_error_panic_hook",
  "console_log",
  "egui",
  "egui-wgpu",
