@@ -450,10 +450,8 @@ impl Handler for Example {
                     ui.selectable_value(&mut self.settings.min_filter, wgpu::FilterMode::Nearest, "Nearest");
                 });
 
-            ui.add(egui::Slider::new(&mut self.settings.scale, 0.0..=100.0)
-                .text("Scale")
-                .step_by(0.1)
-                .fixed_decimals(1));
+            ui.add(egui::Slider::new(&mut self.settings.scale, 0.0..=5.0)
+                .text("Scale"));
         });
     }
 }
