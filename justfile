@@ -11,6 +11,6 @@ run example:
 run-log example:
     RUST_LOG=wgpu_hal=debug cargo run --example {{example}}
 
-local-host example:
-    python3 -m http.server -d ./examples/{{example}} 8080   
+local-host example: (build-web example)
+    python3 serve.py ./examples/{{example}}
 
