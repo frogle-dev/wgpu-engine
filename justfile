@@ -3,7 +3,7 @@ build example:
 
 build-web example:
     CARGO_PROFILE_RELEASE_STRIP=false cargo build --example {{example}} --target wasm32-unknown-unknown --release
-    wasm-bindgen --out-dir example/{{example}}/js target/wasm32-unknown-unknown/release/examples/{{example}}.wasm --target web
+    wasm-bindgen --out-dir examples/{{example}}/js target/wasm32-unknown-unknown/release/examples/{{example}}.wasm --target web
 
 run example:
     cargo run --example {{example}}
