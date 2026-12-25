@@ -3,7 +3,8 @@ use std::{process::ExitCode};
 use glam::{Vec2, vec2, U8Vec4, u8vec4};
 use wgpu::util::DeviceExt;
 
-use wgpu_engine::{
+use bawg::renderer::{
+    Renderer,
     app::{Handler, run},
     error::GpuError,
     gpu_util::storage_upload,
@@ -129,8 +130,8 @@ struct Example {
 }
 
 impl Handler for Example {
-    fn start(state: &wgpu_engine::State) -> Result<Self, GpuError> {
-        let tex_shader = state
+    fn start(rdr: &Renderer) -> Result<Self, GpuError> {
+        let tex_shader = rdr
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Textures shader"),
@@ -138,7 +139,7 @@ impl Handler for Example {
             });
 
         let render_pipeline =
-            state
+            rdr
                 .device
                 .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                     label: Some("textures render pipeline"),
@@ -154,7 +155,7 @@ impl Handler for Example {
                         entry_point: None,
                         compilation_options: Default::default(),
                         targets: &[Some(wgpu::ColorTargetState {
-                            format: state.surface_format,
+                            format: rdr.surface_format,
                             blend: None,
                             write_mask: Default::default(),
                         })],
@@ -166,7 +167,7 @@ impl Handler for Example {
                     cache: None,
                 });
 
-        let render_tex_shader = state
+        let render_tex_shader = rdr
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("render tex shader"),
@@ -174,7 +175,7 @@ impl Handler for Example {
             });
 
         let render_tex_pipeline =
-            state
+            rdr
                 .device
                 .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                     label: Some("textures render pipeline"),
@@ -190,7 +191,7 @@ impl Handler for Example {
                         entry_point: None,
                         compilation_options: Default::default(),
                         targets: &[Some(wgpu::ColorTargetState {
-                            format: state.surface_format,
+                            format: rdr.surface_format,
                             blend: None,
                             write_mask: Default::default(),
                         })],
@@ -228,7 +229,7 @@ impl Handler for Example {
 
         let (mip_data, num_mips) = generate_mipmaps(&tex_data, TEX_WIDTH, TEX_HEIGHT);
 
-        let texture = state.device.create_texture_with_data(&state.queue ,&wgpu::TextureDescriptor {
+        let texture = rdr.device.create_texture_with_data(&rdr.queue ,&wgpu::TextureDescriptor {
             label: Some("simple tex"),
             dimension: wgpu::TextureDimension::D2,
             size: extent,
@@ -241,7 +242,7 @@ impl Handler for Example {
 
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
 
-        let uniform_buf = state.device.create_buffer(&wgpu::BufferDescriptor {
+        let uniform_buf = rdr.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("uniforms for moving tex"),
             size: Uniforms::min_size().get(),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
@@ -249,7 +250,7 @@ impl Handler for Example {
         });
 
         let bind_groups: [wgpu::BindGroup; 16] = std::array::from_fn(|i| {
-            let sampler = state.device.create_sampler(&wgpu::SamplerDescriptor {
+            let sampler = rdr.device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("sampler"),
                 address_mode_u: if i & 1 == 1 { wgpu::AddressMode::Repeat } else { wgpu::AddressMode::ClampToEdge },
                 address_mode_v: if i & 2 == 2 { wgpu::AddressMode::Repeat } else { wgpu::AddressMode::ClampToEdge },
@@ -258,7 +259,7 @@ impl Handler for Example {
                 ..Default::default()
             });
 
-            state.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            rdr.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some(&format!("Textures bind group {i}")),
                 layout: &render_pipeline.get_bind_group_layout(0),
                 entries: &[
@@ -275,9 +276,9 @@ impl Handler for Example {
             })
         });
 
-        let window_size = state.window.inner_size();
+        let window_size = rdr.window.inner_size();
 
-        let render_tex = state.device.create_texture(&wgpu::TextureDescriptor{
+        let render_tex = rdr.device.create_texture(&wgpu::TextureDescriptor{
             label: Some("low res render tex"),
             dimension: wgpu::TextureDimension::D2,
             size: wgpu::Extent3d {
@@ -287,14 +288,14 @@ impl Handler for Example {
             },
             mip_level_count: 1,
             sample_count: 1,
-            format: state.surface_format,
+            format: rdr.surface_format,
             view_formats: &[],
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
         });
 
         let render_tex_view = render_tex.create_view(&wgpu::TextureViewDescriptor::default());
 
-        let render_sampler = state.device.create_sampler(&wgpu::SamplerDescriptor {
+        let render_sampler = rdr.device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("render tex sampler"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
             address_mode_v: wgpu::AddressMode::ClampToEdge,
@@ -302,7 +303,7 @@ impl Handler for Example {
             ..Default::default()
         });
 
-        let render_bind_group = state.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        let render_bind_group = rdr.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("render_bind_group"),
             layout: &render_tex_pipeline.get_bind_group_layout(0),
             entries: &[
@@ -338,7 +339,7 @@ impl Handler for Example {
         })
     }
 
-    fn render(&mut self, state: &mut wgpu_engine::State) -> Result<(), GpuError> {
+    fn render(&mut self, rdr: &mut Renderer) -> Result<(), GpuError> {
         let clear_color = wgpu::Color {
             r: 0.5,
             g: 0.4,
@@ -348,13 +349,13 @@ impl Handler for Example {
 
         let time = self.instant.elapsed().as_secs_f32();
 
-        let win_size = state.window.inner_size();
+        let win_size = rdr.window.inner_size();
         let uniforms = Uniforms {
             scale: vec2(4.0 / (win_size.width / 64) as f32 * self.settings.scale, 4.0 / (win_size.height / 64) as f32 * self.settings.scale),
             offset: vec2((time * 0.25).sin() * 0.8, -0.8),
         };
 
-        storage_upload(&state.queue, &self.uniform_buf, &uniforms)?;
+        storage_upload(&rdr.queue, &self.uniform_buf, &uniforms)?;
 
         let lowres_render_pass = wgpu::RenderPassDescriptor {
             label: Some("low res texture render pass"),
@@ -373,7 +374,7 @@ impl Handler for Example {
             multiview_mask: None,
         };
 
-        let mut encoder = state
+        let mut encoder = rdr
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("Render encoder"),
@@ -395,7 +396,7 @@ impl Handler for Example {
         let surface_render_pass = wgpu::RenderPassDescriptor {
             label: Some("surface render pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: state.surface_view.as_ref().unwrap(),
+                view: rdr.surface_view.as_ref().unwrap(),
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(clear_color),
                     store: wgpu::StoreOp::Store,
@@ -413,7 +414,7 @@ impl Handler for Example {
             pass.draw(0..6, 0..1);
         }
 
-        state.queue.submit([encoder.finish()]);
+        rdr.queue.submit([encoder.finish()]);
 
         Ok(())
     }

@@ -1,5 +1,5 @@
 use crate::GpuError;
-use crate::State;
+use crate::Renderer;
 
 use std::sync::Arc;
 
@@ -18,14 +18,14 @@ use winit::platform::web::EventLoopExtWebSys;
 
 pub trait Handler: 'static + Sized {
     #[allow(unused)]
-    fn start(state: &State) -> Result<Self, GpuError>;
+    fn start(rdr: &Renderer) -> Result<Self, GpuError>;
 
     fn update(&mut self) -> Result<(), GpuError> {
         Ok(())
     }
 
     #[allow(unused)]
-    fn render(&mut self, state: &mut State) -> Result<(), GpuError> {
+    fn render(&mut self, rdr: &mut Renderer) -> Result<(), GpuError> {
         Ok(())
     }
 
@@ -37,19 +37,19 @@ pub trait Handler: 'static + Sized {
 
 pub struct App<H: Handler> {
     #[cfg(target_arch = "wasm32")]
-    proxy: Option<winit::event_loop::EventLoopProxy<State>>,
+    proxy: Option<winit::event_loop::EventLoopProxy<Renderer>>,
 
     handler: Option<H>,
-    state: Option<State>,
+    rdr: Option<Renderer>,
 }
 
 impl<H: Handler> App<H> {
-    pub fn new(#[cfg(target_arch = "wasm32")] event_loop: &EventLoop<State>) -> Self {
+    pub fn new(#[cfg(target_arch = "wasm32")] event_loop: &EventLoop<Renderer>) -> Self {
         #[cfg(target_arch = "wasm32")]
         let proxy = Some(event_loop.create_proxy());
 
         Self {
-            state: None,
+            rdr: None,
             handler: None,
 
             #[cfg(target_arch = "wasm32")]
@@ -57,10 +57,10 @@ impl<H: Handler> App<H> {
         }
     }
 
-    fn init_engine(&mut self, state: State) {
-        self.state = Some(state);
+    fn init_engine(&mut self, rdr: Renderer) {
+        self.rdr = Some(rdr);
 
-        self.handler = Some(H::start(self.state.as_ref().unwrap()).unwrap());
+        self.handler = Some(H::start(self.rdr.as_ref().unwrap()).unwrap());
     }
 
     fn handle_key(&self, event_loop: &ActiveEventLoop, code: KeyCode, is_pressed: bool) {
@@ -71,7 +71,7 @@ impl<H: Handler> App<H> {
     }
 }
 
-impl<H: Handler> ApplicationHandler<State> for App<H> {
+impl<H: Handler> ApplicationHandler<Renderer> for App<H> {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         #[allow(unused_mut)]
         let mut window_attributes = Window::default_attributes()
@@ -96,7 +96,7 @@ impl<H: Handler> ApplicationHandler<State> for App<H> {
 
         #[cfg(not(target_arch = "wasm32"))]
         {
-            self.init_engine(pollster::block_on(State::new(window)).unwrap());
+            self.init_engine(pollster::block_on(Renderer::new(window)).unwrap());
         }
 
         #[cfg(target_arch = "wasm32")]
@@ -105,7 +105,11 @@ impl<H: Handler> ApplicationHandler<State> for App<H> {
                 wasm_bindgen_futures::spawn_local(async move {
                     assert!(
                         proxy
-                            .send_event(State::new(window).await.expect("Unable to create canvas!"))
+                            .send_event(
+                                Renderer::new(window)
+                                    .await
+                                    .expect("Unable to create canvas!")
+                            )
                             .is_ok()
                     )
                 });
@@ -114,7 +118,7 @@ impl<H: Handler> ApplicationHandler<State> for App<H> {
     }
 
     #[allow(unused_mut)]
-    fn user_event(&mut self, _event_loop: &ActiveEventLoop, mut event: State) {
+    fn user_event(&mut self, _event_loop: &ActiveEventLoop, mut event: Renderer) {
         #[cfg(target_arch = "wasm32")]
         {
             event.window.request_redraw();
@@ -133,28 +137,28 @@ impl<H: Handler> ApplicationHandler<State> for App<H> {
         _window_id: winit::window::WindowId,
         event: WindowEvent,
     ) {
-        let Some(state) = &mut self.state else {
+        let Some(rdr) = &mut self.rdr else {
             return;
         };
 
-        let response = state.ui_state.on_window_event(&state.window, &event);
+        let response = rdr.ui_state.on_window_event(&rdr.window, &event);
         if response.repaint {
-            state.window.request_redraw();
+            rdr.window.request_redraw();
         }
 
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
-            WindowEvent::Resized(size) => state.resize(size.width, size.height),
+            WindowEvent::Resized(size) => rdr.resize(size.width, size.height),
             WindowEvent::RedrawRequested => {
-                state.update().unwrap();
+                rdr.update().unwrap();
                 self.handler.as_mut().unwrap().update().unwrap();
 
-                let Some(output) = state.setup_frame().unwrap() else {
+                let Some(output) = rdr.setup_frame().unwrap() else {
                     return;
                 };
 
-                self.handler.as_mut().unwrap().render(state).unwrap();
-                state.present_frame(output, |ctx| {
+                self.handler.as_mut().unwrap().render(rdr).unwrap();
+                rdr.present_frame(output, |ctx| {
                     self.handler.as_mut().unwrap().ui(ctx);
                 });
             }

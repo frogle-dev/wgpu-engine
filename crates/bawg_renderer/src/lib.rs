@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use winit::window::Window;
 
-pub struct State {
+pub struct Renderer {
     pub surface: wgpu::Surface<'static>,
     pub surface_format: wgpu::TextureFormat,
     pub surface_view: Option<wgpu::TextureView>,
@@ -26,7 +26,7 @@ pub struct State {
     ui_renderer: egui_wgpu::Renderer,
 }
 
-impl State {
+impl Renderer {
     pub async fn new(window: Arc<Window>) -> Result<Self, GpuError> {
         let size = window.inner_size();
 

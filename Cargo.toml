@@ -9,5 +9,5 @@ edition = "2024"
 
 [workspace.dependencies]
 bawg = { path = "crates/bawg" }
-bawg_renderer = { path = "crates/renderer" }
-bawg_asset_loader = { path = "crates/asset_loader" }
+bawg_renderer = { path = "crates/bawg_renderer" }
+bawg_asset_loader = { path = "crates/bawg_asset_loader" }
