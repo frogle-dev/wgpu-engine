@@ -1,0 +1,8 @@
+[package]
+name = "bawg"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bawg_renderer.workspace = true
+bawg_asset_loader.workspace = true

@@ -1,0 +1,4 @@
+[package]
+name = "bawg_asset_loader"
+version.workspace = true
+edition.workspace = true
