@@ -26,6 +26,9 @@ bytemuck = { version = "1.25.2", features = ["derive"] }
 encase = "0.13.0"
 glam = { version = "0.34.3", features = ["encase-013", "bytemuck"] }
 
+log = "0.4.35"
+rand = "0.10.4"
+
 wgpu = "30.0.2"
 web-time = "1.1.0"
 

@@ -2,7 +2,8 @@ use std::process::ExitCode;
 
 use web_time::Instant;
 
-use wgpu_engine::{
+use bawg::renderer::{
+    Renderer,
     app::{Handler, run},
     error::GpuError,
     gpu_util,
@@ -17,8 +18,8 @@ use wasm_bindgen::prelude::*;
 struct Game {}
 
 impl Handler for Game {
-    fn start(state: &wgpu_engine::State) -> Result<Self, GpuError> {
-        let compute = state
+    fn start(rdr: &Renderer) -> Result<Self, GpuError> {
+        let compute = rdr
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Doubling compute shader"),
@@ -26,8 +27,7 @@ impl Handler for Game {
             });
 
         let compute_pipeline =
-            state
-                .device
+            rdr.device
                 .create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                     label: Some("Doubling compute pipeline"),
                     layout: None,
@@ -43,7 +43,7 @@ impl Handler for Game {
 
         log::info!("input: {:?}", input);
 
-        let work_buffer = state.device.create_buffer(&wgpu::BufferDescriptor {
+        let work_buffer = rdr.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("work buffer"),
             mapped_at_creation: false,
             size: size_of_val(input.as_slice()) as u64,
@@ -52,16 +52,16 @@ impl Handler for Game {
                 | wgpu::BufferUsages::COPY_DST,
         });
 
-        let result_buffer = state.device.create_buffer(&wgpu::BufferDescriptor {
+        let result_buffer = rdr.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("work result buffer"),
             mapped_at_creation: false,
             size: size_of_val(input.as_slice()) as u64,
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
         });
 
-        gpu_util::storage_upload(&state.queue, &work_buffer, &input)?;
+        gpu_util::storage_upload(&rdr.queue, &work_buffer, &input)?;
 
-        let bind_group = state.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        let bind_group = rdr.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("work buffer bind group"),
             layout: &compute_pipeline.get_bind_group_layout(0),
             entries: &[wgpu::BindGroupEntry {
@@ -70,7 +70,7 @@ impl Handler for Game {
             }],
         });
 
-        let mut encoder = state
+        let mut encoder = rdr
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("doubling encoder"),
@@ -108,7 +108,7 @@ impl Handler for Game {
 
         encoder.copy_buffer_to_buffer(&work_buffer, 0, &result_buffer, 0, result_buffer.size());
 
-        state.queue.submit([encoder.finish()]);
+        rdr.queue.submit([encoder.finish()]);
 
         Ok(Self {})
     }

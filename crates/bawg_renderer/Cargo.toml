@@ -17,7 +17,6 @@ glam = { version = "0.34.3", features = ["encase-013", "bytemuck"] }
 env_logger = "0.11.12"
 log = "0.4.35"
 thiserror = "2.0.21"
-rand = "0.10.4"
 web-time = "1.1.0"
 
 wgpu = "30.0.2"
