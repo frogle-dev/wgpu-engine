@@ -2,6 +2,7 @@
 name = "bawg_asset_loader"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 gltf = "1.4.1"
