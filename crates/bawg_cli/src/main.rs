@@ -11,17 +11,45 @@ struct Cli {
 #[derive(Subcommand)]
 enum Commands {
     /// creates a new project, creates new directories if necessary
-    New { path: PathBuf },
+    New {
+        /// Path to the new project
+        path: PathBuf,
+    },
 
     /// runs a project
-    Run { path: PathBuf },
+    Run {
+        /// Path to the project to run
+        #[arg(value_parser = validate_project)]
+        path: PathBuf,
+    },
 
     /// generates engine compatible .glb files from .gltf files for a project
-    Prep { path: PathBuf },
+    Prep {
+        /// Path to the project to prep
+        #[arg(value_parser = validate_project)]
+        path: PathBuf,
+    },
 }
 
-fn is_project(path: &Path) -> bool {
-    path.exists() && path.is_dir() && path.join(".bawg").is_dir()
+fn validate_project(s: &str) -> Result<PathBuf, String> {
+    let path = PathBuf::from(s);
+
+    if !path.exists() {
+        return Err(format!("Path '{}' doesnt exist", s));
+    }
+
+    if !path.is_dir() {
+        return Err(format!("Path '{}' isnt a directory", s));
+    }
+
+    if !path.join(".bawg").is_dir() {
+        return Err(format!(
+            "Path '{}' isnt a bawg project (no .bawg directory)",
+            s
+        ));
+    }
+
+    Ok(path)
 }
 
 fn main() -> Result<(), std::io::Error> {
@@ -35,18 +63,10 @@ fn main() -> Result<(), std::io::Error> {
         }
 
         Commands::Run { path } => {
-            if !is_project(&path) {
-                panic!("Path is not a project");
-            }
-
             println!("Found project at {}", path.display());
         }
 
         Commands::Prep { path } => {
-            if !is_project(&path) {
-                panic!("Path is not a project");
-            }
-
             println!("Found project at {}", path.display());
         }
     };
