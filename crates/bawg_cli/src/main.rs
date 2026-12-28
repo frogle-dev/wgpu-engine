@@ -1,5 +1,5 @@
 use clap::{Parser, Subcommand};
-use std::path::{Path, PathBuf};
+use std::{path::PathBuf, process::Command};
 
 #[derive(Parser)]
 #[command(name = "bawg", version, about, arg_required_else_help = true)]
@@ -21,6 +21,10 @@ enum Commands {
         /// Path to the project to run
         #[arg(value_parser = validate_project)]
         path: PathBuf,
+
+        /// Custom path to Cargo.toml (useful for when Cargo.toml isnt in project directory)
+        #[arg(short, long)]
+        manifest: Option<PathBuf>,
     },
 
     /// generates engine compatible .glb files from .gltf files for a project
@@ -62,12 +66,45 @@ fn main() -> Result<(), std::io::Error> {
             println!("Created project at {}", path.display());
         }
 
-        Commands::Run { path } => {
-            println!("Found project at {}", path.display());
+        Commands::Run { path, manifest } => {
+            let project_dir = path.canonicalize()?;
+
+            let manifest_path = match manifest {
+                Some(custom) => custom.canonicalize()?,
+                None => project_dir.join("Cargo.toml"),
+            };
+
+            if !manifest_path.is_file() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    format!("Couldnt find Cargo.toml at {}", manifest_path.display()),
+                ));
+            }
+
+            let mut cmd = Command::new("cargo");
+            cmd.arg("run")
+                .arg("--manifest-path")
+                .arg(&manifest_path)
+                .current_dir(&project_dir);
+
+            let is_example = project_dir
+                .parent()
+                .and_then(|p| p.file_name())
+                .is_some_and(|name| name == "examples");
+
+            if is_example {
+                if let Some(example_name) = project_dir.file_name() {
+                    cmd.arg("--example").arg(example_name);
+                }
+            }
+
+            let status = cmd.status()?;
+            println!("Exited with: {status}");
+            println!("Ran project at {}", path.display());
         }
 
         Commands::Prep { path } => {
-            println!("Found project at {}", path.display());
+            println!("Prepped project at {}", path.display());
         }
     };
 
