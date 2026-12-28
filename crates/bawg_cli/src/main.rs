@@ -1,15 +1,17 @@
-use std::path::Path;
+use std::{ffi::OsStr, path::Path};
 
 fn print_help() {
-    println!(
-        "
-            HELP bawg 
+    println!("
+HELP bawg 
 
-            bawg help - prints help info
-            bawg new [path/to/create] - creates a new project, creates new directories if necessary
-            bawg prep [path/to/project] - path to project in order to generate engine compatible .glb files from .gltf files
-        "
-    );
+bawg help - prints help info
+bawg new [path/to/create] - creates a new project, creates new directories if necessary
+bawg prep [path/to/project] - path to project in order to generate engine compatible .glb files from .gltf files
+    ");
+}
+
+fn is_project(path: &Path) -> bool {
+    path.exists() && path.is_dir() && path.join(".bawg").is_dir()
 }
 
 fn main() -> Result<(), std::io::Error> {
@@ -30,8 +32,12 @@ fn main() -> Result<(), std::io::Error> {
             println!("Created project at {}", p);
         }
 
-        (Some("prep"), Some(p)) if Path::new(p).exists() => {
+        (Some("prep"), Some(p)) => {
             let path = Path::new(p);
+
+            if !is_project(path) {
+                panic!("Path is not a project");
+            }
 
             println!("Found project at {}", p);
         }
@@ -42,7 +48,7 @@ fn main() -> Result<(), std::io::Error> {
         }
 
         _ => {
-            eprintln!("Argument passed in doesnt exist \n");
+            eprintln!("Arguments passed in dont exist \n");
             print_help();
         }
     };
