@@ -1,5 +1,5 @@
 use clap::{Parser, Subcommand};
-use std::{path::PathBuf, process::Command};
+use std::{io, path::PathBuf, process::Command};
 
 #[derive(Parser)]
 #[command(name = "bawg", version, about, arg_required_else_help = true)]
@@ -75,8 +75,8 @@ fn main() -> Result<(), std::io::Error> {
             };
 
             if !manifest_path.is_file() {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::NotFound,
+                return Err(io::Error::new(
+                    io::ErrorKind::NotFound,
                     format!("Couldnt find Cargo.toml at {}", manifest_path.display()),
                 ));
             }
