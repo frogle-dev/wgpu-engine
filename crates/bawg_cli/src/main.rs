@@ -1,13 +1,23 @@
-use std::{ffi::OsStr, path::Path};
+use clap::{Parser, Subcommand};
+use std::path::{Path, PathBuf};
 
-fn print_help() {
-    println!("
-HELP bawg 
+#[derive(Parser)]
+#[command(name = "bawg", version, about, arg_required_else_help = true)]
+struct Cli {
+    #[command(subcommand)]
+    command: Commands,
+}
 
-bawg help - prints help info
-bawg new [path/to/create] - creates a new project, creates new directories if necessary
-bawg prep [path/to/project] - path to project in order to generate engine compatible .glb files from .gltf files
-    ");
+#[derive(Subcommand)]
+enum Commands {
+    /// creates a new project, creates new directories if necessary
+    New { path: PathBuf },
+
+    /// runs a project
+    Run { path: PathBuf },
+
+    /// generates engine compatible .glb files from .gltf files for a project
+    Prep { path: PathBuf },
 }
 
 fn is_project(path: &Path) -> bool {
@@ -15,41 +25,29 @@ fn is_project(path: &Path) -> bool {
 }
 
 fn main() -> Result<(), std::io::Error> {
-    let mut args = std::env::args().skip(1);
+    let cli = Cli::parse();
 
-    let cmd = (args.next(), args.next());
+    match cli.command {
+        Commands::New { path } => {
+            std::fs::create_dir_all(path.join(".bawg"))?;
 
-    match (cmd.0.as_deref(), cmd.1.as_deref()) {
-        (Some("help"), None) => {
-            print_help();
+            println!("Created project at {}", path.display());
         }
 
-        (Some("new"), Some(p)) => {
-            let path = Path::new(p).join(".bawg");
-
-            std::fs::create_dir_all(path)?;
-
-            println!("Created project at {}", p);
-        }
-
-        (Some("prep"), Some(p)) => {
-            let path = Path::new(p);
-
-            if !is_project(path) {
+        Commands::Run { path } => {
+            if !is_project(&path) {
                 panic!("Path is not a project");
             }
 
-            println!("Found project at {}", p);
+            println!("Found project at {}", path.display());
         }
 
-        (None, _) => {
-            eprintln!("Must take at least 1 argument \n");
-            print_help();
-        }
+        Commands::Prep { path } => {
+            if !is_project(&path) {
+                panic!("Path is not a project");
+            }
 
-        _ => {
-            eprintln!("Arguments passed in dont exist \n");
-            print_help();
+            println!("Found project at {}", path.display());
         }
     };
 
