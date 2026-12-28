@@ -50,6 +50,7 @@
             just
 
             ktx-tools
+            nodejs # needed for gltf-transform, to convert gltfs which use pngs to use ktx
           ];
 
           LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath (
