@@ -14,6 +14,7 @@ use which::which;
 pub struct Project(PathBuf);
 
 impl Project {
+    /// TODO: create Cargo.toml for project
     pub fn new(path: &PathBuf) -> Result<Self> {
         if path.is_file() {
             bail!(
