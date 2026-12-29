@@ -1,7 +1,14 @@
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use clap::{Parser, Subcommand};
-use std::{ffi::OsStr, fs, path::PathBuf, process::Command, str::FromStr};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+    str::FromStr,
+};
+use tempfile::tempdir;
 use walkdir::WalkDir;
+use which::which;
 
 #[derive(Clone)]
 pub struct Project(PathBuf);
@@ -18,6 +25,7 @@ impl Project {
         let project = Self(path.to_path_buf());
         fs::create_dir_all(project.cooked_dir())?;
         fs::create_dir_all(project.assets_dir())?;
+        fs::create_dir_all(project.cache_dir())?;
 
         Ok(project)
     }
@@ -26,8 +34,16 @@ impl Project {
         &self.0
     }
 
+    pub fn bawg_dir(&self) -> PathBuf {
+        self.0.join(".bawg")
+    }
+
     pub fn cooked_dir(&self) -> PathBuf {
-        self.0.join(".bawg").join("cooked")
+        self.bawg_dir().join("cooked")
+    }
+
+    pub fn cache_dir(&self) -> PathBuf {
+        self.bawg_dir().join("cache")
     }
 
     pub fn assets_dir(&self) -> PathBuf {
@@ -69,6 +85,10 @@ impl FromStr for Project {
             return bail("invalid assets directory");
         }
 
+        if !project.cache_dir().is_dir() {
+            return bail("invalid cache directory");
+        }
+
         Ok(project)
     }
 }
@@ -102,7 +122,54 @@ enum Commands {
     Cook {
         /// Path to the project to prep
         project: Project,
+
+        #[arg(short, long)]
+        max_texture_size: u32,
     },
+}
+
+fn run(cmd: &mut Command) -> Result<()> {
+    let status = cmd
+        .status()
+        .with_context(|| format!("failed to start {cmd:?}"))?;
+
+    ensure!(status.success(), "{cmd:?} exited with {status}");
+
+    Ok(())
+}
+
+fn cook_model(bin: &Path, src: &Path, dst: &Path, temp: &Path, max_size: u32) -> Result<()> {
+    let resized = temp.join("resized.glb");
+    let uastc = temp.join("uastc.glb");
+    let max_size = max_size.to_string();
+
+    run(Command::new(bin)
+        .arg("resize")
+        .arg(src)
+        .arg(&resized)
+        .args(["--width", &max_size, "--height", &max_size]))?;
+
+    // UASTC encoding is higher quality for material data to prevent some artifacts
+    run(Command::new(bin)
+        .arg("uastc")
+        .arg(resized)
+        .arg(&uastc)
+        .args([
+            "--slots",
+            "{normalTexture,occlusionTexture,metallicRoughnessTexture}",
+        ])
+        .args(["--level", "2"])
+        .args(["--rdo", "--rdo-lambda", "4"])
+        .args(["--zstd", "18"]))?;
+
+    // ETC1S encoding compresses much smaller for color textures and the remaining textures
+    run(Command::new(bin)
+        .arg("etc1s")
+        .arg(uastc)
+        .arg(dst)
+        .args(["--quality", "255"]))?;
+
+    Ok(())
 }
 
 fn main() -> Result<()> {
@@ -110,8 +177,8 @@ fn main() -> Result<()> {
 
     match cli.command {
         Commands::New { path } => {
-            let project = Project::new(&path);
-            println!("Created project at {}", path.display());
+            let project = Project::new(&path)?;
+            println!("Created project at {}", project.root().display());
         }
 
         Commands::Run { project, manifest } => {
@@ -144,19 +211,50 @@ fn main() -> Result<()> {
                 }
             }
 
-            let status = cmd.status()?;
-            println!("Exited with: {status}");
+            run(&mut cmd)?;
+
             println!("Ran project at {}", project.root().display());
         }
 
-        Commands::Cook { project } => {
-            for entry in WalkDir::new(project.assets_dir())
-                .into_iter()
-                .filter_map(|e| e.ok())
-            {
-                if entry.file_type().is_file()
-                    && entry.path().extension() == Some(OsStr::new("gltf"))
-                {}
+        Commands::Cook {
+            project,
+            max_texture_size,
+        } => {
+            which("ktx").context("ktx binary not found, install ktx-tools")?;
+
+            let bin = project.cache_dir().join("node_modules/.bin/gltf-transform");
+
+            if !bin.exists() {
+                run(Command::new("npm")
+                    .arg("install")
+                    .arg("--prefix")
+                    .arg(project.cache_dir())
+                    .arg("@gltf-transform/cli"))?;
+            }
+
+            // temp dir for intermediate conversion files
+            let temp = tempdir()?;
+
+            for entry in WalkDir::new(project.assets_dir()) {
+                let entry = entry?;
+                let src = entry.path();
+
+                let is_model = src.extension().is_some_and(|e| {
+                    e.eq_ignore_ascii_case("gltf") || e.eq_ignore_ascii_case("glb")
+                });
+
+                if !(entry.file_type().is_file() && is_model) {
+                    continue;
+                }
+
+                let rel = src.strip_prefix(&project.assets_dir())?;
+                let dst = project.cooked_dir().join(rel).with_extension("glb");
+                if let Some(parent) = dst.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+
+                println!("Cooking {} ...", rel.display());
+                cook_model(&bin, src, &dst, temp.path(), max_texture_size)?;
             }
 
             println!("Cooked project at {}", project.root().display());

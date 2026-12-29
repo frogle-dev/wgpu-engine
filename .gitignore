@@ -4,5 +4,5 @@
 .direnv/
 
 examples/*/js/
-
 examples/*/assets/*
+examples/*/.bawg
