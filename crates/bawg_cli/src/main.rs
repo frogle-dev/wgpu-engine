@@ -1,6 +1,7 @@
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use clap::{Parser, Subcommand};
 use std::{
+    ffi::OsStr,
     fs,
     path::{Path, PathBuf},
     process::Command,
@@ -139,40 +140,6 @@ fn run(cmd: &mut Command) -> Result<()> {
     Ok(())
 }
 
-fn cook_model(bin: &Path, src: &Path, dst: &Path, temp: &Path, max_size: u32) -> Result<()> {
-    let resized = temp.join("resized.glb");
-    let uastc = temp.join("uastc.glb");
-    let max_size = max_size.to_string();
-
-    run(Command::new(bin)
-        .arg("resize")
-        .arg(src)
-        .arg(&resized)
-        .args(["--width", &max_size, "--height", &max_size]))?;
-
-    // UASTC encoding is higher quality for material data to prevent some artifacts
-    run(Command::new(bin)
-        .arg("uastc")
-        .arg(resized)
-        .arg(&uastc)
-        .args([
-            "--slots",
-            "{normalTexture,occlusionTexture,metallicRoughnessTexture}",
-        ])
-        .args(["--level", "2"])
-        .args(["--rdo", "--rdo-lambda", "4"])
-        .args(["--zstd", "18"]))?;
-
-    // ETC1S encoding compresses much smaller for color textures and the remaining textures
-    run(Command::new(bin)
-        .arg("etc1s")
-        .arg(uastc)
-        .arg(dst)
-        .args(["--quality", "255"]))?;
-
-    Ok(())
-}
-
 fn main() -> Result<()> {
     let cli = Cli::parse();
 
@@ -221,11 +188,11 @@ fn main() -> Result<()> {
             project,
             max_texture_size,
         } => {
-            which("ktx").context("ktx binary not found, install ktx-tools")?;
+            let ktx_tools = which("ktx").context("ktx binary not found, install ktx-tools")?;
 
-            let bin = project.cache_dir().join("node_modules/.bin/gltf-transform");
+            let gltf_transform = project.cache_dir().join("node_modules/.bin/gltf-transform");
 
-            if !bin.exists() {
+            if !gltf_transform.exists() {
                 run(Command::new("npm")
                     .arg("install")
                     .arg("--prefix")
@@ -240,27 +207,103 @@ fn main() -> Result<()> {
                 let entry = entry?;
                 let src = entry.path();
 
-                let is_model = src.extension().is_some_and(|e| {
-                    e.eq_ignore_ascii_case("gltf") || e.eq_ignore_ascii_case("glb")
-                });
-
-                if !(entry.file_type().is_file() && is_model) {
+                if !entry.file_type().is_file() {
                     continue;
                 }
 
                 let rel = src.strip_prefix(&project.assets_dir())?;
-                let dst = project.cooked_dir().join(rel).with_extension("glb");
-                if let Some(parent) = dst.parent() {
-                    fs::create_dir_all(parent)?;
-                }
-
                 println!("Cooking {} ...", rel.display());
-                cook_model(&bin, src, &dst, temp.path(), max_texture_size)?;
+
+                let ext = src
+                    .extension()
+                    .and_then(OsStr::to_str)
+                    .map(str::to_lowercase);
+
+                match ext.as_deref() {
+                    Some("gltf") | Some("glb") => {
+                        let dst = project.cooked_dir().join(rel).with_extension("glb");
+                        if let Some(parent) = dst.parent() {
+                            fs::create_dir_all(parent)?;
+                        }
+
+                        cook_model(&gltf_transform, src, &dst, temp.path(), max_texture_size)?;
+                    }
+
+                    Some("png") | Some("exr") => {
+                        let dst = project.cooked_dir().join(rel).with_extension("ktx2");
+                        if let Some(parent) = dst.parent() {
+                            fs::create_dir_all(parent)?;
+                        }
+
+                        cook_texture(&ktx_tools, src, &dst, max_texture_size)?;
+                    }
+
+                    _ => bail!("Unsupported asset file extension"),
+                }
             }
 
             println!("Cooked project at {}", project.root().display());
         }
     };
+
+    Ok(())
+}
+
+fn cook_model(
+    gltf_transform_bin: &Path,
+    src: &Path,
+    dst: &Path,
+    temp: &Path,
+    max_size: u32,
+) -> Result<()> {
+    let resized = temp.join("resized.glb");
+    let uastc = temp.join("uastc.glb");
+    let max_size = max_size.to_string();
+
+    run(Command::new(gltf_transform_bin)
+        .arg("resize")
+        .arg(src)
+        .arg(&resized)
+        .args(["--width", &max_size, "--height", &max_size]))?;
+
+    // UASTC encoding is higher quality for material data to prevent artifacts
+    run(Command::new(gltf_transform_bin)
+        .arg("uastc")
+        .arg(resized)
+        .arg(&uastc)
+        .args([
+            "--slots",
+            "{normalTexture,occlusionTexture,metallicRoughnessTexture}",
+        ])
+        .args(["--level", "2"])
+        .args(["--rdo", "--rdo-lambda", "4"])
+        .args(["--zstd", "18"]))?;
+
+    // ETC1S encoding compresses much smaller for color textures and the remaining textures
+    run(Command::new(gltf_transform_bin)
+        .arg("etc1s")
+        .arg(uastc)
+        .arg(dst)
+        .args(["--quality", "255"]))?;
+
+    Ok(())
+}
+
+/// src must be a png, exr or raw image file
+/// dst is a ktx2 image file
+fn cook_texture(ktx_tools_bin: &Path, src: &Path, dst: &Path, max_size: u32) -> Result<()> {
+    let max_size = max_size.to_string();
+
+    run(Command::new(ktx_tools_bin)
+        .arg("create")
+        .args(["--format", "R8G8B8A8_SRGB"])
+        .args(["--assign-tf", "srgb"])
+        .args(["--assign-primaries", "bt709"])
+        .args(["--encode", "basis-lz", "--qlevel", "255"])
+        .args(["--width", &max_size, "height", &max_size])
+        .arg("--generate-mipmap")
+        .arg(src)
+        .arg(dst))?;
 
     Ok(())
 }
