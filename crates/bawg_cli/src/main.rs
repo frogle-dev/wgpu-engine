@@ -212,14 +212,14 @@ fn main() -> Result<()> {
                 }
 
                 let rel = src.strip_prefix(&project.assets_dir())?;
-                println!("Cooking {} ...", rel.display());
 
                 let ext = src
                     .extension()
                     .and_then(OsStr::to_str)
                     .map(str::to_lowercase);
 
-                match ext.as_deref() {
+                // type: (type of asset, Path to cooked asset)
+                let cooked_info: Option<(&str, PathBuf)> = match ext.as_deref() {
                     Some("gltf") | Some("glb") => {
                         let dst = project.cooked_dir().join(rel).with_extension("glb");
                         if let Some(parent) = dst.parent() {
@@ -227,6 +227,8 @@ fn main() -> Result<()> {
                         }
 
                         cook_model(&gltf_transform, src, &dst, temp.path(), max_texture_size)?;
+
+                        Some(("3D model", dst))
                     }
 
                     Some("png") | Some("exr") => {
@@ -236,9 +238,20 @@ fn main() -> Result<()> {
                         }
 
                         cook_texture(&ktx_tools, src, &dst, max_texture_size)?;
+
+                        Some(("texture", dst))
                     }
 
-                    _ => bail!("Unsupported asset file extension"),
+                    _ => None,
+                };
+
+                if let Some(info) = cooked_info {
+                    println!(
+                        "Cooked {}: {} -> {}",
+                        info.0,
+                        rel.display(),
+                        info.1.display()
+                    );
                 }
             }
 
@@ -300,7 +313,7 @@ fn cook_texture(ktx_tools_bin: &Path, src: &Path, dst: &Path, max_size: u32) -> 
         .args(["--assign-tf", "srgb"])
         .args(["--assign-primaries", "bt709"])
         .args(["--encode", "basis-lz", "--qlevel", "255"])
-        .args(["--width", &max_size, "height", &max_size])
+        .args(["--width", &max_size, "--height", &max_size])
         .arg("--generate-mipmap")
         .arg(src)
         .arg(dst))?;
