@@ -1,42 +1,38 @@
-struct VertexOutput {
+struct Vertex {
+    @location(0) pos: vec3f,
+    @location(1) uv: vec2f,
+};
+
+struct VSOutput {
     @builtin(position) pos: vec4f,
     @location(0) uv: vec2f,
 };
 
-struct Uniforms {
-    scale: vec2f,
-    offset: vec2f,
+struct ViewProj {
+    view: mat4x4f,
+    proj: mat4x4f,
 };
 
-@group(0) @binding(2) var<uniform> uni: Uniforms;
+struct Model {
+    model: mat4x4f,
+}
+
+@group(0) @binding(0) var<uniform> view_proj: ViewProj;
+@group(0) @binding(1) var<uniform> model: Model;
 
 @vertex
-fn vs(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
-    let pos = array(
-        // 1st triangle
-        vec2f(0.0, 0.0),
-        vec2f(1.0, 0.0),
-        vec2f(0.0, 1.0),
-
-        // 2nd triangle
-        vec2f(0.0, 1.0),
-        vec2f(1.0, 0.0),
-        vec2f(1.0, 1.0),
-    );
-
-    var vs_output: VertexOutput;
-
-    let xy = pos[vertex_index];
-    vs_output.pos = vec4f(xy * uni.scale + uni.offset, 0.0, 1.0);
-    vs_output.uv = vec2f(xy.x, (1.0 - xy.y));
+fn vs(vert: Vertex) -> VSOutput {
+    var vs_output: VSOutput;
+    vs_output.pos = vec4f(vert.pos, 1.0) * view_proj.proj * view_proj.view * model.model;
+    vs_output.uv = vert.uv;
 
     return vs_output;
 }
 
-@group(0) @binding(0) var my_sampler: sampler;
-@group(0) @binding(1) var tex: texture_2d<f32>;
+@group(0) @binding(2) var dirt_sampler: sampler;
+@group(0) @binding(3) var dirt_tex: texture_2d<f32>;
 
 @fragment
-fn fs(fs_input: VertexOutput) -> @location(0) vec4f {
-    return textureSample(tex, my_sampler, fs_input.uv);
+fn fs(fs_input: VSOutput) -> @location(0) vec4f {
+    return textureSample(dirt_tex, dirt_sampler, fs_input.uv);
 }

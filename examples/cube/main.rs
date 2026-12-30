@@ -1,3 +1,5 @@
+mod cube_data;
+
 use std::process::ExitCode;
 
 use glam::{Mat4, vec2};
@@ -22,14 +24,17 @@ struct ViewProj {
     proj: Mat4,
 }
 
-struct Example {
-    render_tex_view: wgpu::TextureView,
-    render_bind_group: wgpu::BindGroup,
+#[derive(ShaderType)]
+struct Model {
+    model: Mat4,
+}
 
-    uniform_buf: wgpu::Buffer,
+struct Example {
+    view_proj_uni: wgpu::Buffer,
+    model_uni: wgpu::Buffer,
 
     render_pipeline: wgpu::RenderPipeline,
-    bind_groups: [wgpu::BindGroup; 16],
+    bind_group: wgpu::BindGroup,
 
     instant: Instant,
 }
@@ -71,35 +76,7 @@ impl Handler for Example {
                 cache: None,
             });
 
-        let view_proj_uni = rdr.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("uniforms for moving tex"),
-            size: ViewProj::min_size().get(),
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-
-        let bind_groups = rdr.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some(&format!("Cube bind group")),
-            layout: &render_pipeline.get_bind_group_layout(0),
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::Sampler(&sampler),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: uniform_buf.as_entire_binding(),
-                },
-            ],
-        });
-
-        let window_size = rdr.window.inner_size();
-
-        let render_tex = rdr.device.create_texture(&wgpu::TextureDescriptor {
+        let dirt_tex = rdr.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("low res render tex"),
             dimension: wgpu::TextureDimension::D2,
             size: wgpu::Extent3d {
@@ -114,9 +91,9 @@ impl Handler for Example {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
         });
 
-        let render_tex_view = render_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let dirt_tex_view = dirt_tex.create_view(&wgpu::TextureViewDescriptor::default());
 
-        let render_sampler = rdr.device.create_sampler(&wgpu::SamplerDescriptor {
+        let dirt_tex_sampler = rdr.device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("render tex sampler"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
             address_mode_v: wgpu::AddressMode::ClampToEdge,
@@ -124,39 +101,49 @@ impl Handler for Example {
             ..Default::default()
         });
 
-        let render_bind_group = rdr.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("render_bind_group"),
-            layout: &render_tex_pipeline.get_bind_group_layout(0),
+        let view_proj_uni = rdr.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ViewProj uniform buffer"),
+            size: ViewProj::min_size().get(),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let model_uni = rdr.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Model uniform buffer"),
+            size: ViewProj::min_size().get(),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let bind_group = rdr.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some(&format!("Cube bind group")),
+            layout: &render_pipeline.get_bind_group_layout(0),
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: wgpu::BindingResource::Sampler(&render_sampler),
+                    resource: view_proj_uni.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&render_tex_view),
+                    resource: model_uni.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&dirt_tex_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&dirt_tex_view),
                 },
             ],
         });
 
-        let settings = Settings {
-            addr_mode_u: wgpu::AddressMode::Repeat,
-            addr_mode_v: wgpu::AddressMode::Repeat,
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            scale: 1.0,
-        };
-
         Ok(Self {
-            render_tex_pipeline,
-            render_tex_view,
-            render_bind_group,
-
-            uniform_buf,
+            view_proj_uni,
+            model_uni,
 
             render_pipeline,
-            bind_groups,
-            settings,
+            bind_group,
 
             instant: Instant::now(),
         })
