@@ -16,6 +16,8 @@ pub struct Project(PathBuf);
 
 impl Project {
     /// TODO: create Cargo.toml for project
+    /// TODO: dont depend on .bawg/cache and .bawg/cooked etc on existing
+    /// TODO: add a way to do a .ignore config to not cook specific assets
     pub fn new(path: &PathBuf) -> Result<Self> {
         if path.is_file() {
             bail!(
