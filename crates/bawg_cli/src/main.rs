@@ -1,6 +1,7 @@
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use clap::{Parser, Subcommand};
 use std::{
+    collections::HashSet,
     ffi::OsStr,
     fs,
     path::{Path, PathBuf},
@@ -189,77 +190,83 @@ fn main() -> Result<()> {
         Commands::Cook {
             project,
             max_texture_size,
-        } => {
-            let ktx_tools = which("ktx").context("ktx binary not found, install ktx-tools")?;
-
-            let gltf_transform = project.cache_dir().join("node_modules/.bin/gltf-transform");
-
-            if !gltf_transform.exists() {
-                run(Command::new("npm")
-                    .arg("install")
-                    .arg("--prefix")
-                    .arg(project.cache_dir())
-                    .arg("@gltf-transform/cli"))?;
-            }
-
-            // temp dir for intermediate conversion files
-            let temp = tempdir()?;
-
-            for entry in WalkDir::new(project.assets_dir()) {
-                let entry = entry?;
-                let src = entry.path();
-
-                if !entry.file_type().is_file() {
-                    continue;
-                }
-
-                let rel = src.strip_prefix(&project.assets_dir())?;
-
-                let ext = src
-                    .extension()
-                    .and_then(OsStr::to_str)
-                    .map(str::to_lowercase);
-
-                // type: (type of asset, Path to cooked asset)
-                let cooked_info: Option<(&str, PathBuf)> = match ext.as_deref() {
-                    Some("gltf") | Some("glb") => {
-                        let dst = project.cooked_dir().join(rel).with_extension("glb");
-                        if let Some(parent) = dst.parent() {
-                            fs::create_dir_all(parent)?;
-                        }
-
-                        cook_model(&gltf_transform, src, &dst, temp.path(), max_texture_size)?;
-
-                        Some(("3D model", dst))
-                    }
-
-                    Some("png") | Some("exr") => {
-                        let dst = project.cooked_dir().join(rel).with_extension("ktx2");
-                        if let Some(parent) = dst.parent() {
-                            fs::create_dir_all(parent)?;
-                        }
-
-                        cook_texture(&ktx_tools, src, &dst, max_texture_size)?;
-
-                        Some(("texture", dst))
-                    }
-
-                    _ => None,
-                };
-
-                if let Some(info) = cooked_info {
-                    println!(
-                        "Cooked {}: {} -> {}",
-                        info.0,
-                        rel.display(),
-                        info.1.display()
-                    );
-                }
-            }
-
-            println!("Cooked project at {}", project.root().display());
-        }
+        } => cook(project, max_texture_size)?,
     };
+
+    Ok(())
+}
+
+fn cook(project: Project, max_texture_size: u32) -> Result<()> {
+    let ktx_tools = which("ktx").context("ktx binary not found, install ktx-tools")?;
+
+    let gltf_transform = project.cache_dir().join("node_modules/.bin/gltf-transform");
+
+    if !gltf_transform.exists() {
+        run(Command::new("npm")
+            .arg("install")
+            .arg("--prefix")
+            .arg(project.cache_dir())
+            .arg("@gltf-transform/cli@4.5.1"))?;
+    }
+
+    // temp dir for intermediate conversion files
+    let temp = tempdir()?;
+
+    let mut found = HashSet::<PathBuf>::new();
+
+    for entry in WalkDir::new(project.assets_dir()) {
+        let entry = entry?;
+        let src = entry.path();
+
+        if !entry.file_type().is_file() {
+            continue;
+        }
+
+        let rel = src.strip_prefix(&project.assets_dir())?;
+
+        let ext = src
+            .extension()
+            .and_then(OsStr::to_str)
+            .map(str::to_lowercase);
+
+        // type: (type of asset, Path to cooked asset)
+        let cooked_info: Option<(&str, PathBuf)> = match ext.as_deref() {
+            Some("gltf") | Some("glb") => {
+                let dst = project.cooked_dir().join(rel).with_extension("glb");
+                if let Some(parent) = dst.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+
+                cook_model(&gltf_transform, src, &dst, temp.path(), max_texture_size)?;
+
+                Some(("3D model", dst))
+            }
+
+            Some("png") => {
+                let dst = project.cooked_dir().join(rel).with_extension("ktx2");
+                if let Some(parent) = dst.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+
+                cook_texture(&ktx_tools, src, &dst, max_texture_size)?;
+
+                Some(("texture", dst))
+            }
+
+            _ => None,
+        };
+
+        if let Some(info) = cooked_info {
+            println!(
+                "Cooked {}: {} -> {}",
+                info.0,
+                rel.display(),
+                info.1.display()
+            );
+        }
+    }
+
+    println!("Cooked project at {}", project.root().display());
 
     Ok(())
 }
